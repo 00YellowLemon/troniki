@@ -1,65 +1,1227 @@
+"use client";
+
+import React, { useState, useMemo } from "react";
 import Image from "next/image";
+import Link from "next/link";
+import { motion, AnimatePresence } from "framer-motion";
+import { 
+  X, 
+  ArrowRight, 
+  MagnifyingGlass, 
+  Check, 
+  CircleNotch,
+  Truck,
+  ShieldCheck,
+  CalendarCheck,
+  CaretRight,
+  CaretLeft,
+  Info,
+  Sun,
+  Moon,
+  ShoppingBag,
+  Trash,
+  Plus,
+  Minus
+} from "@phosphor-icons/react";
+import { Product } from "./products";
+import { getProductsFromFirestore } from "./firestoreService";
+
+const isTransparentPNG = (url: any) => {
+  if (!url || typeof url !== "string") return false;
+  return url.startsWith("/products/") && url.endsWith(".png");
+};
+
+interface CartItem {
+  product: Product;
+  quantity: number;
+  color?: string;
+}
 
 export default function Home() {
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loadingProducts, setLoadingProducts] = useState(true);
+  const [selectedColorIndex, setSelectedColorIndex] = useState(0);
+
+  // Sync theme state on mount
+  React.useEffect(() => {
+    const isDark = document.documentElement.classList.contains("dark");
+    setTheme(isDark ? "dark" : "light");
+    
+    let active = true;
+    getProductsFromFirestore().then((res) => {
+      if (active) {
+        setProducts(res);
+        setLoadingProducts(false);
+      }
+    }).catch((err) => {
+      console.error("Failed to load products", err);
+      if (active) setLoadingProducts(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const toggleTheme = () => {
+    if (theme === "light") {
+      document.documentElement.classList.add("dark");
+      localStorage.theme = "dark";
+      setTheme("dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+      localStorage.theme = "light";
+      setTheme("light");
+    }
+  };
+
+  const [selectedCategory, setSelectedCategory] = useState<"all" | "phones" | "laptops">("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedProduct, setSelectedProductInternal] = useState<Product | null>(null);
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+
+  // Cart and Drawer states
+  const [isCartOpen, setIsCartOpen] = useState(false);
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isDirectCheckout, setIsDirectCheckout] = useState(false);
+
+  // Direct checkout simulator state (Buy Now)
+  const [mpesaPhoneNumber, setMpesaPhoneNumber] = useState("");
+  const [checkoutStep, setCheckoutStep] = useState<"idle" | "loading" | "success" | "error">("idle");
+  const [errorMessage, setErrorMessage] = useState("");
+
+  // Cart checkout simulator state
+  const [cartMpesaPhoneNumber, setCartMpesaPhoneNumber] = useState("");
+  const [cartCheckoutStep, setCartCheckoutStep] = useState<"idle" | "loading" | "success" | "error">("idle");
+  const [cartErrorMessage, setCartErrorMessage] = useState("");
+
+  const [isMounted, setIsMounted] = useState(false);
+
+  // Load cart from local storage on mount
+  React.useEffect(() => {
+    setIsMounted(true);
+    const savedCart = localStorage.getItem("ifon_cart");
+    if (savedCart) {
+      try {
+        setCart(JSON.parse(savedCart));
+      } catch (e) {
+        console.error("Failed to parse cart from localStorage", e);
+      }
+    }
+  }, []);
+
+  // Save cart to local storage when changed
+  React.useEffect(() => {
+    if (isMounted) {
+      localStorage.setItem("ifon_cart", JSON.stringify(cart));
+    }
+  }, [cart, isMounted]);
+
+  // Toast automatic dismiss
+  React.useEffect(() => {
+    if (toastMessage) {
+      const timer = setTimeout(() => {
+        setToastMessage(null);
+      }, 3000);
+      return () => clearTimeout(timer);
+    }
+  }, [toastMessage]);
+
+  const showToast = (message: string) => {
+    setToastMessage(message);
+  };
+
+  // Cart operations
+  const addToCart = (product: Product, selectedColor?: string) => {
+    setCart((prevCart) => {
+      const existingItem = prevCart.find((item) => item.product.id === product.id && item.color === selectedColor);
+      if (existingItem) {
+        if (existingItem.quantity >= product.stock) {
+          showToast(`Cannot add more. Only ${product.stock} units in Nairobi stock.`);
+          return prevCart;
+        }
+        showToast(`Added another ${product.name}${selectedColor ? ` (${selectedColor})` : ""} to cart.`);
+        return prevCart.map((item) =>
+          item.product.id === product.id && item.color === selectedColor
+            ? { ...item, quantity: item.quantity + 1 }
+            : item
+        );
+      }
+      showToast(`Added ${product.name}${selectedColor ? ` (${selectedColor})` : ""} to cart.`);
+      return [...prevCart, { product, quantity: 1, color: selectedColor }];
+    });
+  };
+
+  const updateQuantity = (productId: string, color: string | undefined, quantity: number) => {
+    if (quantity <= 0) {
+      removeFromCart(productId, color);
+      return;
+    }
+    setCart((prevCart) =>
+      prevCart.map((item) => {
+        if (item.product.id === productId && item.color === color) {
+          const finalQty = Math.min(quantity, item.product.stock);
+          return { ...item, quantity: finalQty };
+        }
+        return item;
+      })
+    );
+  };
+
+  const removeFromCart = (productId: string, color: string | undefined) => {
+    setCart((prevCart) => {
+      const itemToRemove = prevCart.find((item) => item.product.id === productId && item.color === color);
+      if (itemToRemove) {
+        showToast(`Removed ${itemToRemove.product.name}${itemToRemove.color ? ` (${itemToRemove.color})` : ""} from cart.`);
+      }
+      return prevCart.filter((item) => !(item.product.id === productId && item.color === color));
+    });
+  };
+
+  const cartTotalItems = useMemo(() => {
+    return cart.reduce((total, item) => total + item.quantity, 0);
+  }, [cart]);
+
+  const cartSubtotal = useMemo(() => {
+    return cart.reduce((total, item) => total + (item.product.price ?? 0) * item.quantity, 0);
+  }, [cart]);
+
+  // Helper to open/close details panel and reset child state without useEffect side effects
+  const selectProduct = (product: Product | null) => {
+    setSelectedProductInternal(product);
+    setActiveImageIndex(0);
+    setSelectedColorIndex(0);
+    setCheckoutStep("idle");
+    setMpesaPhoneNumber("");
+    setErrorMessage("");
+    setIsDirectCheckout(false);
+  };
+
+  // Filter products based on category and search query
+  const filteredProducts = useMemo(() => {
+    return products.filter((product) => {
+      const matchesCategory = selectedCategory === "all" || product.category === selectedCategory;
+      const matchesSearch = 
+        product.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        product.brand.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        product.description.toLowerCase().includes(searchQuery.toLowerCase());
+      return matchesCategory && matchesSearch;
+    });
+  }, [selectedCategory, searchQuery, products]);
+
+  // Handle M-Pesa order simulation for single product (Buy Now)
+  const handleMpesaSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mpesaPhoneNumber) {
+      setErrorMessage("Please enter a phone number");
+      return;
+    }
+    const cleanNum = mpesaPhoneNumber.trim();
+    const phoneRegex = /^(?:254|\+254|0)?(7|1)\d{8}$/;
+    if (!phoneRegex.test(cleanNum)) {
+      setErrorMessage("Please enter a valid M-Pesa number (e.g. 0712345678 or 254712345678)");
+      return;
+    }
+
+    setErrorMessage("");
+    setCheckoutStep("loading");
+
+    // Simulate STK Push delay
+    setTimeout(() => {
+      setCheckoutStep("success");
+    }, 2500);
+  };
+
+  // Handle M-Pesa order simulation for the entire cart
+  const handleCartMpesaSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cartMpesaPhoneNumber) {
+      setCartErrorMessage("Please enter a phone number");
+      return;
+    }
+    const cleanNum = cartMpesaPhoneNumber.trim();
+    const phoneRegex = /^(?:254|\+254|0)?(7|1)\d{8}$/;
+    if (!phoneRegex.test(cleanNum)) {
+      setCartErrorMessage("Please enter a valid M-Pesa number (e.g. 0712345678 or 254712345678)");
+      return;
+    }
+
+    setCartErrorMessage("");
+    setCartCheckoutStep("loading");
+
+    // Simulate STK Push delay
+    setTimeout(() => {
+      setCartCheckoutStep("success");
+      setCart([]);
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("ifon_cart");
+      }
+    }, 2500);
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+    <div className="min-h-screen bg-background text-foreground flex flex-col relative font-sans selection:bg-primary selection:text-white">
+      {/* 1. Header Navigation - Height cap: 72px max desktop */}
+      <header className="sticky top-0 z-40 w-full h-18 bg-background/80 backdrop-blur-md border-b border-border-custom flex items-center justify-between px-6 md:px-12">
+        <div className="flex items-center gap-8">
+          <a href="#" className="text-xl font-bold tracking-tight text-primary">
+            /ifon<span className="text-accent">.</span>
+          </a>
+          <nav className="hidden md:flex items-center gap-6">
+            <button
+              onClick={() => setSelectedCategory("all")}
+              className={`text-xs uppercase tracking-widest transition-colors ${
+                selectedCategory === "all" ? "text-primary font-semibold" : "text-secondary-text hover:text-primary"
+              }`}
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+              All Instruments
+            </button>
+            <button
+              onClick={() => setSelectedCategory("phones")}
+              className={`text-xs uppercase tracking-widest transition-colors ${
+                selectedCategory === "phones" ? "text-primary font-semibold" : "text-secondary-text hover:text-primary"
+              }`}
             >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+              Phones
+            </button>
+            <button
+              onClick={() => setSelectedCategory("laptops")}
+              className={`text-xs uppercase tracking-widest transition-colors ${
+                selectedCategory === "laptops" ? "text-primary font-semibold" : "text-secondary-text hover:text-primary"
+              }`}
+            >
+              Laptops
+            </button>
+          </nav>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
+
+        <div className="flex items-center gap-4 w-full max-w-xs md:max-w-sm ml-auto md:ml-0">
+          <div className="relative w-full">
+            <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-secondary-text">
+              <MagnifyingGlass size={16} />
+            </span>
+            <input
+              type="text"
+              placeholder="Search instruments..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full text-sm bg-zinc-100 dark:bg-zinc-900 border border-transparent focus:border-primary focus:bg-background rounded-md py-2 pl-9 pr-4 transition-all duration-200 outline-none text-foreground placeholder:text-secondary-text"
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+            {searchQuery && (
+              <button 
+                onClick={() => setSearchQuery("")}
+                className="absolute inset-y-0 right-0 pr-3 flex items-center text-secondary-text hover:text-primary"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+          
+          {/* Shopping Cart Trigger */}
+          <button
+            onClick={() => setIsCartOpen(true)}
+            className="relative flex-shrink-0 w-9 h-9 rounded-md border border-border-custom flex items-center justify-center text-secondary-text hover:text-primary hover:border-primary transition-all duration-200 bg-background dark:bg-zinc-900/50 cursor-pointer"
+            aria-label="Open shopping cart"
           >
-            Documentation
-          </a>
+            <ShoppingBag size={18} />
+            {cartTotalItems > 0 && (
+              <motion.span
+                key={cartTotalItems}
+                initial={{ scale: 0.6, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ type: "spring", stiffness: 500, damping: 15 }}
+                className="absolute -top-1.5 -right-1.5 bg-primary text-white dark:bg-white dark:text-zinc-950 font-mono text-[9px] font-bold h-4 w-4 rounded-full flex items-center justify-center border border-background dark:border-zinc-900"
+              >
+                {cartTotalItems}
+              </motion.span>
+            )}
+          </button>
+
+          <button
+            onClick={toggleTheme}
+            className="flex-shrink-0 w-9 h-9 rounded-md border border-border-custom flex items-center justify-center text-secondary-text hover:text-primary hover:border-primary transition-all duration-200 bg-background dark:bg-zinc-900/50 cursor-pointer"
+            aria-label="Toggle color theme"
+          >
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={theme}
+                initial={{ y: -6, opacity: 0, rotate: -45 }}
+                animate={{ y: 0, opacity: 1, rotate: 0 }}
+                exit={{ y: 6, opacity: 0, rotate: 45 }}
+                transition={{ duration: 0.15 }}
+                className="flex items-center justify-center"
+              >
+                {theme === "light" ? <Moon size={18} /> : <Sun size={18} />}
+              </motion.div>
+            </AnimatePresence>
+          </button>
         </div>
+      </header>
+
+      {/* Main Content Area */}
+      <main className="flex-1 w-full max-w-7xl mx-auto px-6 md:px-12 py-10 md:py-16 flex flex-col gap-16">
+        {/* 2. Hero Section - max 4 text elements total. Capped top padding */}
+        <section className="pt-4 pb-8 flex flex-col md:flex-row items-center justify-between gap-10 border-b border-border-custom">
+          <div className="flex flex-col gap-5 max-w-xl">
+            <div className="inline-flex items-center gap-2">
+              <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
+              <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-secondary-text">
+                Nairobi Studio
+              </span>
+            </div>
+            <h1 className="text-4xl md:text-5xl lg:text-6xl font-bold tracking-tight text-primary leading-[1.05]">
+              Curated Mobile & Computing Tools.
+            </h1>
+            <p className="text-base md:text-lg text-secondary-text leading-relaxed max-w-[45ch]">
+              Selected instruments sourced for performance, aesthetics, and durability. Covered by a 1-year warranty. Delivered free in Nairobi.
+            </p>
+            <div className="flex items-center gap-4 pt-2">
+              <a
+                href="#catalog"
+                className="inline-flex items-center justify-center h-11 px-6 bg-primary hover:bg-primary-hover text-white dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 text-sm font-medium transition-all duration-200 active:scale-98 rounded-sm gap-2"
+              >
+                Explore Catalog
+                <ArrowRight size={16} />
+              </a>
+            </div>
+          </div>
+          {/* Hero Visual Asset */}
+          <div className="w-full md:w-1/2 aspect-video md:aspect-[4/3] bg-zinc-200/40 dark:bg-zinc-900/40 p-2.5 rounded-[2.5rem] border border-zinc-200/50 dark:border-zinc-800/50 shadow-lg flex items-center justify-center">
+            <div className="relative w-full h-full bg-white dark:bg-zinc-900 rounded-[calc(2.5rem-0.625rem)] overflow-hidden flex items-center justify-center p-8 border border-zinc-200/30 dark:border-zinc-800/30 group">
+              <Image
+                src="/products/macbook_pro.png"
+                alt="MacBook Pro Hero Instrument"
+                fill
+                sizes="(max-width: 768px) 100vw, 50vw"
+                className="object-contain p-8 transform rotate-1 group-hover:rotate-0 group-hover:scale-105 transition-transform duration-700 ease-[cubic-bezier(0.32,0.72,0,1)]"
+                priority
+              />
+              <div className="absolute bottom-4 left-4 bg-background/80 backdrop-blur-md border border-border-custom px-4 py-1.5 rounded-full shadow-sm">
+                <span className="text-[10px] font-mono tracking-widest text-primary dark:text-zinc-200 uppercase font-semibold">
+                  Featured: MacBook Pro M3
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 3. Logo/Trust Wall - Authorized Brands */}
+        <section className="py-2 border-b border-border-custom">
+          <div className="flex flex-col gap-4">
+            <span className="text-[9px] font-mono tracking-[0.3em] uppercase text-secondary-text text-center md:text-left">
+              AUTHORIZED INSTRUMENT PROVIDER
+            </span>
+            <div className="flex flex-wrap items-center justify-center md:justify-between gap-8 md:gap-4 opacity-75 grayscale hover:grayscale-0 transition-all duration-300">
+              <div className="h-6 w-24 relative flex items-center justify-center">
+                <Image src="https://cdn.simpleicons.org/apple/707275" alt="Apple" width={96} height={24} unoptimized className="h-5 w-auto object-contain dark:invert" />
+              </div>
+              <div className="h-6 w-24 relative flex items-center justify-center">
+                <Image src="https://cdn.simpleicons.org/samsung/707275" alt="Samsung" width={96} height={24} unoptimized className="h-5 w-auto object-contain dark:invert" />
+              </div>
+              <div className="h-6 w-24 relative flex items-center justify-center">
+                <Image src="https://cdn.simpleicons.org/google/707275" alt="Google" width={96} height={24} unoptimized className="h-5 w-auto object-contain dark:invert" />
+              </div>
+              <div className="h-6 w-24 relative flex items-center justify-center">
+                <Image src="https://cdn.simpleicons.org/hp/707275" alt="HP" width={96} height={24} unoptimized className="h-5 w-auto object-contain dark:invert" />
+              </div>
+              <div className="h-6 w-24 relative flex items-center justify-center">
+                <Image src="https://cdn.simpleicons.org/dell/707275" alt="Dell" width={96} height={24} unoptimized className="h-5 w-auto object-contain dark:invert" />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 4. Product Catalog Grid - Bento Layout */}
+        <section id="catalog" className="flex flex-col gap-8 scroll-mt-24">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div>
+              <h2 className="text-2xl font-bold tracking-tight text-primary">Catalog</h2>
+              <p className="text-sm text-secondary-text">Showing {filteredProducts.length} items</p>
+            </div>
+            <div className="flex items-center gap-2 overflow-x-auto pb-2 md:pb-0 no-scrollbar">
+              {(["all", "phones", "laptops"] as const).map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`text-xs uppercase tracking-widest px-4 py-2 rounded-sm border transition-all duration-200 whitespace-nowrap ${
+                    selectedCategory === cat
+                      ? "bg-primary border-primary text-white dark:bg-white dark:border-white dark:text-zinc-950"
+                      : "bg-background border-border-custom text-secondary-text hover:text-primary hover:border-primary dark:hover:text-white dark:hover:border-white"
+                  }`}
+                >
+                  {cat === "all" ? "All" : cat}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {loadingProducts ? (
+            <div className="grid grid-cols-1 md:grid-cols-6 gap-6">
+              {[1, 2, 3, 4, 5, 6].map((i) => {
+                const gridSpan = (i === 1 || i === 2) ? "md:col-span-3" : "md:col-span-2";
+                return (
+                  <div 
+                    key={i} 
+                    className={`${gridSpan} bg-zinc-200/40 dark:bg-zinc-900/40 p-2.5 rounded-[2rem] border border-zinc-200/50 dark:border-zinc-800/50 flex flex-col justify-between h-[380px] animate-pulse`}
+                  >
+                    <div className="bg-white dark:bg-zinc-900 rounded-[calc(2rem-0.625rem)] overflow-hidden flex flex-col justify-between h-full border border-zinc-200/30 dark:border-zinc-800/30 p-6">
+                      <div className="w-full h-40 bg-zinc-100 dark:bg-zinc-800 rounded-lg" />
+                      <div className="flex flex-col gap-2 mt-4">
+                        <div className="w-1/4 h-3 bg-zinc-100 dark:bg-zinc-800 rounded" />
+                        <div className="w-3/4 h-5 bg-zinc-100 dark:bg-zinc-800 rounded" />
+                        <div className="w-full h-3 bg-zinc-100 dark:bg-zinc-800 rounded mt-2" />
+                      </div>
+                      <div className="flex justify-between items-center mt-6 pt-4 border-t border-zinc-100 dark:border-zinc-900">
+                        <div className="w-1/3 h-5 bg-zinc-100 dark:bg-zinc-800 rounded" />
+                        <div className="w-1/4 h-5 bg-zinc-100 dark:bg-zinc-800 rounded" />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : filteredProducts.length === 0 ? (
+            <div className="w-full py-20 border border-dashed border-border-custom flex flex-col items-center justify-center text-center p-6">
+              <Info size={32} className="text-secondary-text mb-4" />
+              <h3 className="text-base font-semibold text-primary">No instruments found</h3>
+              <p className="text-sm text-secondary-text max-w-xs mt-1">
+                We couldn&apos;t find any items matching your query. Try resetting filters or search terms.
+              </p>
+              <button
+                onClick={() => {
+                  setSelectedCategory("all");
+                  setSearchQuery("");
+                }}
+                className="mt-6 text-xs uppercase tracking-widest text-primary underline hover:text-primary-hover font-semibold"
+              >
+                Reset Search
+              </button>
+            </div>
+          ) : (
+            /* Bento Grid - 2 Wide Cards and 4 Regular cards for 6 items */
+            <div className="grid grid-cols-1 md:grid-cols-6 gap-6">
+              {filteredProducts.map((product, index) => {
+                // Determine layout spans for bento rhythm
+                // If we are showing all products, indices 0 and 1 are large featured bento cells (span 3), others span 2.
+                // This builds a beautiful asymmetric 3-3, 2-2-2 row combination.
+                const isFeatured = filteredProducts.length >= 4 && (index === 0 || index === 1);
+                const gridSpan = isFeatured ? "md:col-span-3" : "md:col-span-2";
+
+                return (
+                  <motion.div
+                    key={product.id}
+                    layoutId={`card-${product.id}`}
+                    onClick={() => selectProduct(product)}
+                    className={`${gridSpan} group cursor-pointer bg-zinc-200/40 dark:bg-zinc-900/40 p-2.5 rounded-[2rem] border border-zinc-200/50 dark:border-zinc-800/50 transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] hover:shadow-xl hover:shadow-zinc-200/20 dark:hover:shadow-black/40 flex flex-col justify-between`}
+                    initial={{ opacity: 0, y: 16 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true }}
+                    transition={{ duration: 0.4, delay: index * 0.05 }}
+                  >
+                    <div className="bg-white dark:bg-zinc-900 rounded-[calc(2rem-0.625rem)] overflow-hidden flex flex-col justify-between h-full border border-zinc-200/30 dark:border-zinc-800/30">
+                      <div className={`relative w-full ${isFeatured ? "h-60" : "h-48"} bg-zinc-50/50 dark:bg-zinc-900/40 overflow-hidden flex items-center justify-center`}>
+                        <Image
+                          src={product.image || "/placeholder.png"}
+                          alt={product.name}
+                          fill
+                          sizes="(max-width: 768px) 100vw, 33vw"
+                          className={
+                            isTransparentPNG(product.image)
+                              ? "object-contain p-8 transform group-hover:scale-[1.06] transition-transform duration-700 ease-[cubic-bezier(0.32,0.72,0,1)]"
+                              : "object-cover w-full h-full transform group-hover:scale-105 transition-transform duration-700 ease-[cubic-bezier(0.32,0.72,0,1)]"
+                          }
+                        />
+                      </div>
+
+                      <div className="p-6 md:p-7 flex flex-col flex-1 justify-between">
+                        <div className="flex flex-col gap-3">
+                          <div className="flex justify-between items-start gap-4">
+                            <div>
+                              <span className="text-[10px] font-mono uppercase tracking-[0.15em] text-secondary-text block mb-1">
+                                {product.brand}
+                              </span>
+                              <h3 className="text-lg font-bold text-primary dark:text-zinc-100 group-hover:text-primary-hover dark:group-hover:text-white transition-colors leading-tight">
+                                {product.name}
+                              </h3>
+                            </div>
+                            <span className="text-[10px] font-mono uppercase tracking-widest bg-zinc-100 dark:bg-zinc-900 text-secondary-text px-2 py-0.5 rounded-full font-medium border border-zinc-200/50 dark:border-zinc-800/50">
+                              {product.category}
+                            </span>
+                          </div>
+                          <p className="text-xs text-secondary-text line-clamp-2 leading-relaxed">
+                            {product.description}
+                          </p>
+                        </div>
+
+                        <div className="mt-6 pt-4 border-t border-zinc-100 dark:border-zinc-900 flex items-center justify-between">
+                          <div className="flex flex-col">
+                            <span className="text-[9px] font-mono text-secondary-text uppercase tracking-widest">
+                              PRICE
+                            </span>
+                            <span className="text-base font-mono font-bold text-primary dark:text-zinc-200">
+                              KSh {(product.price ?? 0).toLocaleString()}
+                            </span>
+                          </div>
+                          
+                          <span className="text-xs font-semibold uppercase tracking-widest text-secondary-text group-hover:text-primary dark:group-hover:text-zinc-100 transition-colors flex items-center gap-1.5">
+                            View Specs
+                            <span className="w-6 h-6 rounded-full bg-zinc-100 dark:bg-zinc-900 flex items-center justify-center group-hover:bg-primary group-hover:text-white dark:group-hover:bg-zinc-100 dark:group-hover:text-zinc-950 transition-all duration-300">
+                              <ArrowRight size={12} className="transform group-hover:translate-x-[1px] transition-transform" />
+                            </span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* 5. Minimalist Features Section - Studio details */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-8 py-10 border-t border-b border-border-custom bg-white dark:bg-zinc-900/30 p-6 md:p-10 rounded-sm">
+          <div className="flex flex-col gap-3">
+            <div className="w-10 h-10 bg-primary/5 text-primary rounded-full flex items-center justify-center">
+              <Truck size={20} />
+            </div>
+            <h4 className="text-base font-bold text-primary">Free Nairobi Delivery</h4>
+            <p className="text-xs text-secondary-text leading-relaxed">
+              Immediate dispatch with courier delivery within Nairobi County borders. Secure payment via M-Pesa on verification.
+            </p>
+          </div>
+          <div className="flex flex-col gap-3">
+            <div className="w-10 h-10 bg-primary/5 text-primary rounded-full flex items-center justify-center">
+              <ShieldCheck size={20} />
+            </div>
+            <h4 className="text-base font-bold text-primary">1-Year Studio Warranty</h4>
+            <p className="text-xs text-secondary-text leading-relaxed">
+              Every computing tool and phone is protected by our localized service backing. Diagnostics and replacement covered in Nairobi.
+            </p>
+          </div>
+          <div className="flex flex-col gap-3">
+            <div className="w-10 h-10 bg-primary/5 text-primary rounded-full flex items-center justify-center">
+              <CalendarCheck size={20} />
+            </div>
+            <h4 className="text-base font-bold text-primary">Physical Inspections</h4>
+            <p className="text-xs text-secondary-text leading-relaxed">
+              Visit our secure pickup hub in Kilimani, Nairobi to test any instrument physically prior to finalizing payment.
+            </p>
+          </div>
+        </section>
       </main>
+
+      {/* 6. Footer - Currency & Nairobi details */}
+      <footer className="w-full border-t border-border-custom py-12 px-6 md:px-12 bg-zinc-200/20 dark:bg-zinc-900/20 text-secondary-text">
+        <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-start md:items-center gap-8">
+          <div className="flex flex-col gap-2">
+            <span className="text-sm font-bold tracking-tight text-primary">/ifon.</span>
+            <span className="text-xs">Minimalist tech supply studio. Authorized reseller.</span>
+          </div>
+          <div className="flex flex-col md:items-end gap-2 text-xs">
+            <span>Nairobi Hub: Kilimani, Galana Road.</span>
+            <span>All pricing listed in Kenyan Shillings (KSh). VAT Inclusive.</span>
+          </div>
+        </div>
+        <div className="max-w-7xl mx-auto mt-8 pt-8 border-t border-border-custom/50 flex flex-col md:flex-row justify-between items-center gap-4 text-[10px]">
+          <span>&copy; {new Date().getFullYear()} ifon Kenya. All rights reserved.</span>
+          <div className="flex gap-4">
+            <a href="#" className="hover:text-primary transition-colors">Terms of Supply</a>
+            <a href="#" className="hover:text-primary transition-colors">Warranty Charter</a>
+            <a href="#" className="hover:text-primary transition-colors">M-Pesa Policy</a>
+            <Link href="/admin" className="hover:text-primary transition-colors">Admin Portal</Link>
+          </div>
+        </div>
+      </footer>
+
+      {/* 7. Product Detail Slide-over Panel (Drawer) */}
+      <AnimatePresence>
+        {selectedProduct && (
+          <>
+            {/* Dark Backdrop Blur overlay */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 0.4 }}
+              exit={{ opacity: 0 }}
+              onClick={() => selectProduct(null)}
+              className="fixed inset-0 z-50 bg-black backdrop-blur-xs"
+            />
+
+            {/* Slide-over Drawer */}
+            <motion.div
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ type: "spring", damping: 25, stiffness: 220 }}
+              className="fixed right-0 top-0 bottom-0 z-50 w-full max-w-xl bg-background border-l border-border-custom shadow-2xl flex flex-col overflow-hidden"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between p-6 border-b border-border-custom">
+                <div>
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-secondary-text">
+                    {selectedProduct.brand} Instrument
+                  </span>
+                  <h2 className="text-xl font-bold text-primary mt-1">
+                    {selectedProduct.name}
+                  </h2>
+                </div>
+                <button
+                  onClick={() => selectProduct(null)}
+                  className="w-8 h-8 rounded-full border border-border-custom flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors"
+                  aria-label="Close details"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Scrollable Panel Content */}
+              <div className="flex-1 overflow-y-auto p-6 md:p-8 flex flex-col gap-8">
+                {/* Image Gallery Showcase - "go deeper to see more images" */}
+                {(() => {
+                  const activeGallery = (selectedProduct.colors && selectedProduct.colors[selectedColorIndex]?.images) || selectedProduct.gallery || [];
+                  
+                  const currentImgIndex = activeImageIndex >= activeGallery.length ? 0 : activeImageIndex;
+
+                  return (
+                    <div className="flex flex-col gap-3">
+                      <div className="relative w-full aspect-video bg-zinc-50/50 dark:bg-zinc-900/40 border border-border-custom rounded-[1.5rem] overflow-hidden flex items-center justify-center">
+                        {activeGallery.length > 0 ? (
+                          <Image
+                            src={activeGallery[currentImgIndex] || "/placeholder.png"}
+                            alt={`${selectedProduct.name} detail view`}
+                            fill
+                            sizes="(max-width: 768px) 100vw, 500px"
+                            className={
+                              isTransparentPNG(activeGallery[currentImgIndex])
+                                ? "object-contain p-8"
+                                : "object-cover w-full h-full"
+                            }
+                          />
+                        ) : (
+                          <div className="text-secondary-text text-xs">No images available</div>
+                        )}
+                        
+                        {/* Left/Right image clickers */}
+                        {activeGallery.length > 1 && (
+                          <>
+                            <button
+                              onClick={() => setActiveImageIndex((prev) => (prev === 0 ? activeGallery.length - 1 : prev - 1))}
+                              className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 dark:bg-zinc-950/90 border border-border-custom flex items-center justify-center hover:bg-white text-primary transition-colors cursor-pointer"
+                            >
+                              <CaretLeft size={16} />
+                            </button>
+                            <button
+                              onClick={() => setActiveImageIndex((prev) => (prev === activeGallery.length - 1 ? 0 : prev + 1))}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 dark:bg-zinc-950/90 border border-border-custom flex items-center justify-center hover:bg-white text-primary transition-colors cursor-pointer"
+                            >
+                              <CaretRight size={16} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      
+                      {/* Thumbnails row */}
+                      {activeGallery.length > 1 && (
+                        <div className="flex gap-2.5">
+                          {activeGallery.map((img, idx) => (
+                            <button
+                              key={idx}
+                              onClick={() => setActiveImageIndex(idx)}
+                              className={`relative w-20 aspect-video rounded-lg overflow-hidden border bg-zinc-50/50 dark:bg-zinc-900/40 transition-all cursor-pointer ${
+                                currentImgIndex === idx
+                                  ? "border-primary dark:border-white ring-2 ring-primary/10 dark:ring-white/10"
+                                  : "border-border-custom hover:border-secondary-text"
+                              }`}
+                            >
+                              <Image
+                                src={img || "/placeholder.png"}
+                                alt="thumbnail"
+                                fill
+                                sizes="80px"
+                                className={
+                                  isTransparentPNG(img)
+                                    ? "object-contain p-2"
+                                    : "object-cover w-full h-full"
+                                }
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Color Selector */}
+                      {selectedProduct.colors && selectedProduct.colors.length > 0 && (
+                        <div className="flex flex-col gap-2 mt-2">
+                          <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-secondary-text">
+                            Select Color Variant
+                          </span>
+                          <div className="flex flex-wrap gap-2">
+                            {selectedProduct.colors.map((color, idx) => (
+                              <button
+                                key={color.name}
+                                onClick={() => {
+                                  setSelectedColorIndex(idx);
+                                  setActiveImageIndex(0);
+                                }}
+                                className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-semibold uppercase tracking-wider transition-all duration-200 cursor-pointer ${
+                                  selectedColorIndex === idx
+                                    ? "border-primary bg-primary/5 text-primary dark:border-white dark:bg-white/5 dark:text-white"
+                                    : "border-border-custom hover:border-secondary-text text-secondary-text"
+                                }`}
+                              >
+                                <span 
+                                  className="w-3.5 h-3.5 rounded-full border border-black/10 dark:border-white/10 flex-shrink-0" 
+                                  style={{ backgroundColor: color.hex }}
+                                />
+                                <span className="text-[10px] tracking-wide">{color.name}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Description & Overview */}
+                <div className="flex flex-col gap-3">
+                  <h3 className="text-xs font-mono uppercase tracking-[0.2em] text-secondary-text">
+                    Overview
+                  </h3>
+                  <p className="text-sm text-foreground leading-relaxed">
+                    {selectedProduct.longDescription}
+                  </p>
+                </div>
+
+                {/* Structured Features/Highlights List */}
+                {selectedProduct.highlights && selectedProduct.highlights.length > 0 && (
+                  <div className="flex flex-col gap-3 bg-zinc-50 dark:bg-zinc-900/50 p-5 rounded-sm border border-border-custom">
+                    <h3 className="text-xs font-mono uppercase tracking-[0.2em] text-secondary-text">
+                      Key Features
+                    </h3>
+                    <ul className="flex flex-col gap-2">
+                      {selectedProduct.highlights.map((highlight, idx) => (
+                        <li key={idx} className="flex items-start gap-2.5 text-xs text-foreground">
+                          <Check size={14} className="text-emerald-600 dark:text-emerald-400 mt-0.5 flex-shrink-0" />
+                          <span>{highlight}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Specifications - 2 column layout, editorial feel */}
+                {selectedProduct.specs && selectedProduct.specs.length > 0 && (
+                  <div className="flex flex-col gap-3">
+                    <h3 className="text-xs font-mono uppercase tracking-[0.2em] text-secondary-text">
+                      Technical Specifications
+                    </h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3 border-t border-border-custom pt-3 text-xs">
+                      {selectedProduct.specs.map((spec, idx) => (
+                        <div key={idx} className="flex justify-between items-center py-2 border-b border-border-custom/50">
+                          <span className="font-medium text-secondary-text">{spec.name}</span>
+                          <span className="font-mono text-primary text-right">{spec.value}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Pricing / Stock Summary */}
+                <div className="flex items-center justify-between border-t border-b border-border-custom py-4">
+                  <div className="flex flex-col">
+                    <span className="text-[10px] font-mono text-secondary-text uppercase tracking-widest">
+                      UNIT PRICE
+                    </span>
+                    <span className="text-xl font-mono font-bold text-primary">
+                      KSh {(selectedProduct.price ?? 0).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-xs text-secondary-text">
+                      Availability:{" "}
+                      <span className="font-semibold text-primary">
+                        {selectedProduct.stock > 0 ? `${selectedProduct.stock} units in Nairobi stock` : "Out of stock"}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Checkout & M-Pesa Interactive Simulation */}
+                <div className="flex flex-col gap-4 pt-2">
+                  {checkoutStep === "idle" && (
+                    <div className="flex flex-col gap-3">
+                      {selectedProduct.stock > 0 ? (
+                        <>
+                          <div className="flex gap-3">
+                            <button
+                              onClick={() => addToCart(selectedProduct, selectedProduct.colors?.[selectedColorIndex]?.name)}
+                              className="flex-1 bg-primary hover:bg-primary-hover text-white dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 text-xs font-semibold uppercase tracking-widest py-3 px-4 rounded-sm transition-all duration-200 active:scale-98 cursor-pointer flex items-center justify-center gap-1.5 font-sans"
+                            >
+                              Add to Cart
+                            </button>
+                            <button
+                              onClick={() => setIsDirectCheckout(!isDirectCheckout)}
+                              className={`flex-1 border text-xs font-semibold uppercase tracking-widest py-3 px-4 rounded-sm transition-all duration-200 active:scale-98 cursor-pointer flex items-center justify-center gap-1.5 font-sans ${
+                                isDirectCheckout
+                                  ? "bg-zinc-100 border-zinc-300 text-primary dark:bg-zinc-800 dark:border-zinc-700 dark:text-white"
+                                  : "border-border-custom hover:border-primary text-secondary-text hover:text-primary dark:hover:text-white dark:hover:border-white"
+                              }`}
+                            >
+                              {isDirectCheckout ? "Cancel" : "Buy Now"}
+                            </button>
+                          </div>
+
+                          {isDirectCheckout && (
+                            <motion.form
+                              initial={{ opacity: 0, height: 0 }}
+                              animate={{ opacity: 1, height: "auto" }}
+                              exit={{ opacity: 0, height: 0 }}
+                              onSubmit={handleMpesaSubmit}
+                              className="flex flex-col gap-3 pt-3 border-t border-border-custom/50 mt-1"
+                            >
+                              <div className="flex flex-col gap-1.5">
+                                <label htmlFor="phone" className="text-[10px] font-mono uppercase tracking-wider text-secondary-text">
+                                  Order directly with M-Pesa Express
+                                </label>
+                                <div className="flex gap-2">
+                                  <input
+                                    type="text"
+                                    id="phone"
+                                    placeholder="e.g. 0712345678"
+                                    value={mpesaPhoneNumber}
+                                    onChange={(e) => setMpesaPhoneNumber(e.target.value)}
+                                    className="flex-1 text-sm border border-border-custom rounded-sm px-3 py-2 bg-background focus:border-primary outline-none"
+                                  />
+                                  <button
+                                    type="submit"
+                                    className="bg-primary hover:bg-primary-hover text-white dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 text-xs font-semibold uppercase tracking-widest px-5 py-2.5 rounded-sm transition-all duration-200 active:scale-98 cursor-pointer"
+                                  >
+                                    Order
+                                  </button>
+                                </div>
+                                <p className="text-[10px] text-secondary-text">
+                                  You will receive a secure M-Pesa PIN prompt on your phone to complete order.
+                                </p>
+                              </div>
+                              {errorMessage && (
+                                <p className="text-xs text-red-600 font-medium">{errorMessage}</p>
+                              )}
+                            </motion.form>
+                          )}
+                        </>
+                      ) : (
+                        <button
+                          disabled
+                          className="w-full bg-zinc-100 dark:bg-zinc-800 text-zinc-400 dark:text-zinc-500 text-xs font-semibold uppercase tracking-widest py-3 rounded-sm cursor-not-allowed flex items-center justify-center font-sans"
+                        >
+                          Out of stock
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {checkoutStep === "loading" && (
+                    <div className="flex flex-col items-center justify-center py-6 border border-border-custom border-dashed rounded-sm bg-zinc-50 dark:bg-zinc-900/30 gap-3">
+                      <CircleNotch size={24} className="text-primary animate-spin" />
+                      <div className="text-center">
+                        <h4 className="text-sm font-semibold text-primary">Initiating M-Pesa Checkout</h4>
+                        <p className="text-xs text-secondary-text mt-0.5">
+                          Sending STK Push prompt to {mpesaPhoneNumber}...
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {checkoutStep === "success" && (
+                    <div className="flex flex-col items-center justify-center py-6 border border-emerald-600/30 border-dashed rounded-sm bg-emerald-50/50 dark:bg-emerald-950/10 gap-3 text-center p-4">
+                      <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center">
+                        <Check size={18} />
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-bold text-emerald-800 dark:text-emerald-400">
+                          M-Pesa STK Push Sent
+                        </h4>
+                        <p className="text-xs text-emerald-700/80 dark:text-emerald-500/80 mt-1 max-w-xs mx-auto">
+                          Check your phone for a dialog requesting your M-Pesa PIN for KSh {(selectedProduct.price ?? 0).toLocaleString()}.
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => setCheckoutStep("idle")}
+                        className="text-xs font-semibold uppercase tracking-widest text-primary underline mt-2 cursor-pointer"
+                      >
+                        Reset / Order Another
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* Cart Drawer Slide-over Panel */}
+      <AnimatePresence>
+        {isCartOpen && (
+          <>
+            {/* Backdrop Overlay */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 0.4 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsCartOpen(false)}
+              className="fixed inset-0 z-50 bg-black backdrop-blur-xs"
+            />
+
+            {/* Slide-over Drawer */}
+            <motion.div
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ type: "spring", damping: 25, stiffness: 220 }}
+              className="fixed right-0 top-0 bottom-0 z-50 w-full max-w-xl bg-background border-l border-border-custom shadow-2xl flex flex-col overflow-hidden"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between p-6 border-b border-border-custom">
+                <div>
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-secondary-text">
+                    Your Studio Bag
+                  </span>
+                  <h2 className="text-xl font-bold text-primary mt-1 animate-pulse-once">
+                    Shopping Cart ({cartTotalItems})
+                  </h2>
+                </div>
+                <button
+                  onClick={() => setIsCartOpen(false)}
+                  className="w-8 h-8 rounded-full border border-border-custom flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors cursor-pointer"
+                  aria-label="Close cart"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Scrollable Cart Content */}
+              {cart.length === 0 ? (
+                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
+                  <ShoppingBag size={48} className="text-secondary-text mb-4 opacity-40 animate-bounce-subtle" />
+                  <h3 className="text-base font-semibold text-primary">Your cart is empty</h3>
+                  <p className="text-xs text-secondary-text max-w-xs mt-1 leading-relaxed">
+                    Explore our curated catalog of computing and mobile tools to add instruments.
+                  </p>
+                  <button
+                    onClick={() => setIsCartOpen(false)}
+                    className="mt-6 text-xs uppercase tracking-widest bg-primary hover:bg-primary-hover text-white dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 px-6 py-2.5 rounded-sm font-semibold transition-all cursor-pointer font-sans"
+                  >
+                    Browse Catalog
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="flex-1 overflow-y-auto p-6 md:p-8 flex flex-col gap-6">
+                    {cart.map((item) => (
+                      <div
+                        key={`${item.product.id}-${item.color || ""}`}
+                        className="flex gap-4 items-center pb-6 border-b border-border-custom last:border-b-0"
+                      >
+                        {/* Product Image */}
+                        <div className="relative w-20 h-20 bg-zinc-50/50 dark:bg-zinc-900/40 border border-border-custom rounded-lg overflow-hidden flex items-center justify-center flex-shrink-0">
+                          <Image
+                            src={item.product.image || "/placeholder.png"}
+                            alt={item.product.name}
+                            fill
+                            sizes="80px"
+                            className={
+                              isTransparentPNG(item.product.image)
+                                ? "object-contain p-2"
+                                : "object-cover w-full h-full"
+                            }
+                          />
+                        </div>
+
+                        {/* Details & Controls */}
+                        <div className="flex-1 flex flex-col justify-between">
+                          <div className="flex justify-between items-start gap-2">
+                            <div>
+                              <span className="text-[9px] font-mono uppercase tracking-wider text-secondary-text">
+                                {item.product.brand}
+                              </span>
+                              <h4 className="text-sm font-bold text-primary leading-tight">
+                                {item.product.name}
+                              </h4>
+                              {item.color && (
+                                <span className="text-[10px] text-secondary-text font-mono mt-1 block">
+                                  Color: {item.color}
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              onClick={() => removeFromCart(item.product.id, item.color)}
+                              className="text-secondary-text hover:text-red-500 transition-colors p-1 cursor-pointer"
+                              aria-label="Remove item"
+                            >
+                              <Trash size={16} />
+                            </button>
+                          </div>
+
+                          <div className="flex items-center justify-between mt-3">
+                            {/* Quantity Selector */}
+                            <div className="flex items-center border border-border-custom rounded-sm bg-zinc-50 dark:bg-zinc-900/50">
+                              <button
+                                onClick={() => updateQuantity(item.product.id, item.color, item.quantity - 1)}
+                                className="w-7 h-7 flex items-center justify-center text-secondary-text hover:text-primary transition-colors disabled:opacity-50 cursor-pointer"
+                                aria-label="Decrease quantity"
+                              >
+                                <Minus size={12} />
+                              </button>
+                              <span className="w-8 text-center text-xs font-mono font-semibold text-primary">
+                                {item.quantity}
+                              </span>
+                              <button
+                                onClick={() => updateQuantity(item.product.id, item.color, item.quantity + 1)}
+                                disabled={item.quantity >= item.product.stock}
+                                className="w-7 h-7 flex items-center justify-center text-secondary-text hover:text-primary transition-colors disabled:opacity-50 cursor-pointer"
+                                aria-label="Increase quantity"
+                              >
+                                <Plus size={12} />
+                              </button>
+                            </div>
+
+                            {/* Item Total */}
+                            <span className="text-xs font-mono font-bold text-primary">
+                              KSh {((item.product.price ?? 0) * item.quantity).toLocaleString()}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Cart Footer */}
+                  <div className="border-t border-border-custom p-6 bg-zinc-50/50 dark:bg-zinc-900/10 flex flex-col gap-4">
+                    <div className="flex flex-col gap-2">
+                      <div className="flex justify-between items-center text-xs">
+                        <span className="text-secondary-text">Subtotal</span>
+                        <span className="font-mono font-bold text-primary text-sm">
+                          KSh {cartSubtotal.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center text-[10px]">
+                        <span className="text-secondary-text">Delivery (Nairobi)</span>
+                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Free</span>
+                      </div>
+                      <div className="border-t border-border-custom my-1" />
+                      <div className="flex justify-between items-center text-sm font-bold">
+                        <span className="text-primary">Total</span>
+                        <span className="font-mono text-primary text-base">
+                          KSh {cartSubtotal.toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* M-Pesa Checkout simulator in cart */}
+                    <div className="flex flex-col gap-3 pt-2">
+                      {cartCheckoutStep === "idle" && (
+                        <form onSubmit={handleCartMpesaSubmit} className="flex flex-col gap-3">
+                          <div className="flex flex-col gap-1.5">
+                            <label htmlFor="cartPhone" className="text-xs font-medium text-primary">
+                              Checkout with M-Pesa Express
+                            </label>
+                            <div className="flex gap-2">
+                              <input
+                                type="text"
+                                id="cartPhone"
+                                placeholder="e.g. 0712345678"
+                                value={cartMpesaPhoneNumber}
+                                onChange={(e) => setCartMpesaPhoneNumber(e.target.value)}
+                                className="flex-1 text-sm border border-border-custom rounded-sm px-3 py-2 bg-background focus:border-primary outline-none"
+                              />
+                              <button
+                                type="submit"
+                                className="bg-primary hover:bg-primary-hover text-white dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 text-xs font-semibold uppercase tracking-widest px-5 py-2.5 rounded-sm transition-all duration-200 active:scale-98 cursor-pointer font-sans"
+                              >
+                                Checkout
+                              </button>
+                            </div>
+                            <p className="text-[10px] text-secondary-text">
+                              All order processing is VAT inclusive. Pay securely via STK push.
+                            </p>
+                          </div>
+                          {cartErrorMessage && (
+                            <p className="text-xs text-red-600 font-medium">{cartErrorMessage}</p>
+                          )}
+                        </form>
+                      )}
+
+                      {cartCheckoutStep === "loading" && (
+                        <div className="flex flex-col items-center justify-center py-6 border border-border-custom border-dashed rounded-sm bg-zinc-50 dark:bg-zinc-900/30 gap-3">
+                          <CircleNotch size={24} className="text-primary animate-spin" />
+                          <div className="text-center">
+                            <h4 className="text-sm font-semibold text-primary">Initiating Cart Checkout</h4>
+                            <p className="text-xs text-secondary-text mt-0.5">
+                              Sending STK Push for KSh {cartSubtotal.toLocaleString()}...
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      {cartCheckoutStep === "success" && (
+                        <div className="flex flex-col items-center justify-center py-6 border border-emerald-600/30 border-dashed rounded-sm bg-emerald-50/50 dark:bg-emerald-950/10 gap-3 text-center p-4">
+                          <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center">
+                            <Check size={18} />
+                          </div>
+                          <div>
+                            <h4 className="text-sm font-bold text-emerald-800 dark:text-emerald-400">
+                              Cart STK Push Sent!
+                            </h4>
+                            <p className="text-xs text-emerald-700/80 dark:text-emerald-500/80 mt-1 max-w-xs mx-auto font-sans">
+                              Check your phone for a dialog requesting your M-Pesa PIN for KSh {cartSubtotal.toLocaleString()}.
+                            </p>
+                          </div>
+                          <button
+                            onClick={() => {
+                              setCartCheckoutStep("idle");
+                              setIsCartOpen(false);
+                            }}
+                            className="text-xs font-semibold uppercase tracking-widest text-primary underline mt-2 cursor-pointer font-sans"
+                          >
+                            Continue Shopping
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* Success/Toast Notification */}
+      <AnimatePresence>
+        {toastMessage && (
+          <motion.div
+            initial={{ opacity: 0, y: 50, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-zinc-900 text-white dark:bg-white dark:text-zinc-950 px-5 py-3 rounded-sm shadow-xl flex items-center gap-4 text-xs font-medium border border-zinc-800 dark:border-zinc-200"
+          >
+            <span className="font-sans">{toastMessage}</span>
+            <button
+              onClick={() => {
+                setToastMessage(null);
+                setIsCartOpen(true);
+              }}
+              className="text-emerald-400 dark:text-emerald-600 underline font-semibold hover:text-emerald-300 dark:hover:text-emerald-700 uppercase tracking-wider text-[10px] cursor-pointer font-sans"
+            >
+              View Cart
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

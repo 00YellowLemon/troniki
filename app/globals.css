@@ -1,26 +1,74 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f0f1f0;
+  --foreground: #121314;
+  --border-color: #eaeaea;
+  --primary: #0f2e1e;
+  --primary-hover: #1c4933;
+  --accent: #d97706;
+  --accent-light: #fef3c7;
+  --secondary-text: #707275;
 }
 
-@theme inline {
+.dark {
+  --background: #080908;
+  --foreground: #f4f5f4;
+  --border-color: #1a1e1c;
+  --primary: #f4f5f4;
+  --primary-hover: #e2e4e2;
+  --accent: #f59e0b;
+  --accent-light: #2d1a00;
+  --secondary-text: #8e9290;
+}
+
+@theme {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-border-custom: var(--border-color);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-accent: var(--accent);
+  --color-accent-light: var(--accent-light);
+  --color-secondary-text: var(--secondary-text);
+  --font-sans: var(--font-geist-sans), "Geist Sans", "SF Pro Display", "Helvetica Neue", sans-serif;
+  --font-mono: var(--font-geist-mono), "Geist Mono", "SF Mono", "JetBrains Mono", monospace;
 }
 
 body {
-  background: var(--background);
+  background-color: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  transition: background-color 0.4s cubic-bezier(0.16, 1, 0.3, 1), color 0.4s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Custom scrollbar for premium editorial feel */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--background);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #eaeaea;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #d4d4d4;
+}
+
+/* Micro-animations and utility rules */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

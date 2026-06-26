@@ -25,6 +25,7 @@ import {
 } from "@phosphor-icons/react";
 import { Product } from "./products";
 import { getProductsFromFirestore } from "./firestoreService";
+import AiAssistant from "./components/AiAssistant";
 
 const isTransparentPNG = (url: any) => {
   if (!url || typeof url !== "string") return false;
@@ -1222,6 +1223,8 @@ export default function Home() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <AiAssistant />
     </div>
   );
 }

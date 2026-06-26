@@ -13,10 +13,17 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import ReactMarkdown from "react-markdown";
 
+interface MessageStep {
+  name: string;
+  input?: any;
+  status: "running" | "completed";
+}
+
 interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
+  steps?: MessageStep[];
 }
 
 const QUICK_PROMPTS = [
@@ -89,7 +96,6 @@ export default function AiAssistant() {
       localStorage.removeItem("ifon_ai_thread_id");
     }
   };
-
   // Stream reader implementation
   const sendMessage = async (messageText: string) => {
     if (!messageText.trim() || isLoading) return;
@@ -110,6 +116,7 @@ export default function AiAssistant() {
     setIsTyping(true);
 
     let activeThreadId = threadId;
+    const currentSteps: MessageStep[] = [];
 
     try {
       const response = await fetch("https://sales-assistant-1013482758027.us-central1.run.app/ifon/chat/stream", {
@@ -131,8 +138,6 @@ export default function AiAssistant() {
         throw new Error("No response body received from stream.");
       }
 
-      setIsTyping(false);
-
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -141,7 +146,7 @@ export default function AiAssistant() {
       // Add the initial empty assistant message to history
       setMessages((prev) => [
         ...prev,
-        { id: assistantMessageId, role: "assistant", content: "" }
+        { id: assistantMessageId, role: "assistant", content: "", steps: [] }
       ]);
 
       while (true) {
@@ -167,13 +172,48 @@ export default function AiAssistant() {
                 localStorage.setItem("ifon_ai_thread_id", parsed.thread_id);
               }
 
-              if (parsed.token) {
+              if (parsed.status === "tool_start") {
+                setIsTyping(false);
+                currentSteps.push({
+                  name: parsed.tool,
+                  input: parsed.input,
+                  status: "running"
+                });
+                
+                // Update assistant message with accumulated steps
+                setMessages((prev) => 
+                  prev.map((msg) => 
+                    msg.id === assistantMessageId 
+                      ? { ...msg, steps: [...currentSteps] }
+                      : msg
+                  )
+                );
+              }
+
+              else if (parsed.status === "tool_end") {
+                const stepIdx = currentSteps.findIndex(s => s.name === parsed.tool && s.status === "running");
+                if (stepIdx !== -1) {
+                  currentSteps[stepIdx].status = "completed";
+                }
+                
+                // Update assistant message with accumulated steps
+                setMessages((prev) => 
+                  prev.map((msg) => 
+                    msg.id === assistantMessageId 
+                      ? { ...msg, steps: [...currentSteps] }
+                      : msg
+                  )
+                );
+              }
+
+              else if (parsed.token) {
+                setIsTyping(false);
                 streamedResponse += parsed.token;
                 // Update assistant message with accumulated token content
                 setMessages((prev) => 
                   prev.map((msg) => 
                     msg.id === assistantMessageId 
-                      ? { ...msg, content: streamedResponse }
+                      ? { ...msg, content: streamedResponse, steps: [...currentSteps] }
                       : msg
                   )
                 );
@@ -358,15 +398,55 @@ export default function AiAssistant() {
                         {msg.role === "user" ? (
                           <p className="whitespace-pre-wrap">{msg.content}</p>
                         ) : (
-                          <div className="prose prose-xs max-w-none text-foreground dark:text-foreground/90 font-sans">
+                          <div className="prose prose-xs max-w-none text-foreground dark:text-foreground/90 font-sans space-y-2">
                             {msg.content ? (
                               <ReactMarkdown components={markdownComponents}>
                                 {msg.content}
                               </ReactMarkdown>
                             ) : (
-                              <div className="flex items-center gap-1.5 py-1">
-                                <CircleNotch className="animate-spin text-accent" size={12} />
-                                <span className="text-[10px] text-secondary-text">Assistant is thinking...</span>
+                              (!msg.steps || msg.steps.length === 0) && (
+                                <div className="flex items-center gap-1.5 py-1">
+                                  <CircleNotch className="animate-spin text-accent" size={12} />
+                                  <span className="text-[10px] text-secondary-text">Assistant is thinking...</span>
+                                </div>
+                              )
+                            )}
+
+                            {/* Render steps list inside assistant message bubble */}
+                            {msg.steps && msg.steps.length > 0 && (
+                              <div className="mt-1.5 pt-1.5 border-t border-border-custom/40 space-y-1.5 text-[10px] text-secondary-text max-w-[280px]">
+                                {msg.steps.map((step, idx) => (
+                                  <div key={idx} className="flex items-start gap-1.5">
+                                    {step.status === "running" ? (
+                                      <CircleNotch className="animate-spin text-accent mt-0.5" size={10} />
+                                    ) : (
+                                      <span className="text-emerald-500 font-bold">✓</span>
+                                    )}
+                                    <span className="leading-normal">
+                                      {step.name === "query_firestore_inventory" && (
+                                        <>
+                                          Checking inventory for{" "}
+                                          <span className="font-semibold text-foreground">
+                                            "{step.input?.item_name || ''}"
+                                          </span>
+                                          {step.status === "completed" && " — Done"}
+                                        </>
+                                      )}
+                                      {step.name === "calculate_order_total" && (
+                                        <>
+                                          Calculating order total
+                                          {step.status === "completed" && " — Done"}
+                                        </>
+                                      )}
+                                      {step.name !== "query_firestore_inventory" && step.name !== "calculate_order_total" && (
+                                        <>
+                                          Executing {step.name}
+                                          {step.status === "completed" && " — Done"}
+                                        </>
+                                      )}
+                                    </span>
+                                  </div>
+                                ))}
                               </div>
                             )}
                           </div>

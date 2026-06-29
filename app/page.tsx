@@ -21,11 +21,16 @@ import {
   ShoppingBag,
   Trash,
   Plus,
-  Minus
+  Minus,
+  Funnel,
+  SlidersHorizontal,
+  ArrowsDownUp,
+  Heart
 } from "@phosphor-icons/react";
 import { Product } from "./products";
 import { getProductsFromFirestore } from "./firestoreService";
 import AiAssistant from "./components/AiAssistant";
+import HeroBanner from "./components/HeroBanner";
 
 const isTransparentPNG = (url: any) => {
   if (!url || typeof url !== "string") return false;
@@ -98,7 +103,54 @@ export default function Home() {
   const [cartCheckoutStep, setCartCheckoutStep] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [cartErrorMessage, setCartErrorMessage] = useState("");
 
+  // Filter and Sidebar states
+  const [minPrice, setMinPrice] = useState<number | null>(null);
+  const [maxPrice, setMaxPrice] = useState<number | null>(null);
+  const [selectedBrands, setSelectedBrands] = useState<Set<string>>(new Set());
+  const [showInStockOnly, setShowInStockOnly] = useState<boolean>(false);
+  const [sortBy, setSortBy] = useState<string>("featured");
+  const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState<boolean>(false);
+
   const [isMounted, setIsMounted] = useState(false);
+
+  // Wishlist states
+  const [wishlist, setWishlist] = useState<string[]>([]);
+  const [isWishlistOpen, setIsWishlistOpen] = useState(false);
+
+  // Load wishlist from local storage on mount
+  React.useEffect(() => {
+    const savedWishlist = localStorage.getItem("ifon_wishlist");
+    if (savedWishlist) {
+      try {
+        setWishlist(JSON.parse(savedWishlist));
+      } catch (e) {
+        console.error("Failed to parse wishlist from localStorage", e);
+      }
+    }
+  }, []);
+
+  // Save wishlist to local storage when changed
+  React.useEffect(() => {
+    if (isMounted) {
+      localStorage.setItem("ifon_wishlist", JSON.stringify(wishlist));
+    }
+  }, [wishlist, isMounted]);
+
+  const toggleWishlist = (productId: string) => {
+    setWishlist((prevWishlist) => {
+      const isAlreadyInWishlist = prevWishlist.includes(productId);
+      const product = products.find((p) => p.id === productId);
+      const name = product ? product.name : "Product";
+      
+      if (isAlreadyInWishlist) {
+        showToast(`Removed ${name} from wishlist.`);
+        return prevWishlist.filter((id) => id !== productId);
+      } else {
+        showToast(`Added ${name} to wishlist.`);
+        return [...prevWishlist, productId];
+      }
+    });
+  };
 
   // Load cart from local storage on mount
   React.useEffect(() => {
@@ -119,6 +171,48 @@ export default function Home() {
       localStorage.setItem("ifon_cart", JSON.stringify(cart));
     }
   }, [cart, isMounted]);
+
+  // Load initial filters from search parameters on mount
+  React.useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const minP = params.get("min_price");
+      const maxP = params.get("max_price");
+      const brands = params.get("brand");
+      const stock = params.get("stock");
+      const sort = params.get("sort_by");
+      const cat = params.get("category");
+      const search = params.get("search");
+
+      if (minP) setMinPrice(Number(minP));
+      if (maxP) setMaxPrice(Number(maxP));
+      if (brands) setSelectedBrands(new Set(brands.split(",")));
+      if (stock === "true") setShowInStockOnly(true);
+      if (sort) setSortBy(sort);
+      if (cat && (cat === "all" || cat === "phones" || cat === "laptops")) {
+        setSelectedCategory(cat as "all" | "phones" | "laptops");
+      }
+      if (search) setSearchQuery(search);
+    }
+  }, []);
+
+  // Sync filter states back to URL search parameters
+  React.useEffect(() => {
+    if (!isMounted) return;
+    const params = new URLSearchParams();
+    if (selectedCategory !== "all") params.set("category", selectedCategory);
+    if (searchQuery) params.set("search", searchQuery);
+    if (minPrice !== null) params.set("min_price", minPrice.toString());
+    if (maxPrice !== null) params.set("max_price", maxPrice.toString());
+    if (selectedBrands.size > 0) params.set("brand", Array.from(selectedBrands).join(","));
+    if (showInStockOnly) params.set("stock", "true");
+    if (sortBy !== "featured") params.set("sort_by", sortBy);
+
+    const queryString = params.toString();
+    const newUrl = queryString ? `?${queryString}` : window.location.pathname;
+    
+    window.history.replaceState({ ...window.history.state, as: newUrl, url: newUrl }, "", newUrl);
+  }, [selectedCategory, searchQuery, minPrice, maxPrice, selectedBrands, showInStockOnly, sortBy, isMounted]);
 
   // Toast automatic dismiss
   React.useEffect(() => {
@@ -200,17 +294,38 @@ export default function Home() {
     setIsDirectCheckout(false);
   };
 
-  // Filter products based on category and search query
+  // Filter products based on category, search query, brand, price, availability, and sorting
   const filteredProducts = useMemo(() => {
-    return products.filter((product) => {
+    let result = products.filter((product) => {
       const matchesCategory = selectedCategory === "all" || product.category === selectedCategory;
       const matchesSearch = 
         product.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         product.brand.toLowerCase().includes(searchQuery.toLowerCase()) ||
         product.description.toLowerCase().includes(searchQuery.toLowerCase());
-      return matchesCategory && matchesSearch;
+      
+      const matchesMinPrice = minPrice === null || product.price >= minPrice;
+      const matchesMaxPrice = maxPrice === null || product.price <= maxPrice;
+      
+      // Brand check (case-insensitive for robust matching)
+      const matchesBrand = selectedBrands.size === 0 || 
+        Array.from(selectedBrands).some(b => b.toLowerCase() === product.brand.toLowerCase());
+      
+      const matchesStock = !showInStockOnly || product.stock > 0;
+      
+      return matchesCategory && matchesSearch && matchesMinPrice && matchesMaxPrice && matchesBrand && matchesStock;
     });
-  }, [selectedCategory, searchQuery, products]);
+
+    // Sorting
+    if (sortBy === "price-asc") {
+      result = [...result].sort((a, b) => (a.price ?? 0) - (b.price ?? 0));
+    } else if (sortBy === "price-desc") {
+      result = [...result].sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
+    } else if (sortBy === "name-asc") {
+      result = [...result].sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    return result;
+  }, [selectedCategory, searchQuery, minPrice, maxPrice, selectedBrands, showInStockOnly, sortBy, products]);
 
   // Handle M-Pesa order simulation for single product (Buy Now)
   const handleMpesaSubmit = (e: React.FormEvent) => {
@@ -260,6 +375,305 @@ export default function Home() {
         localStorage.removeItem("ifon_cart");
       }
     }, 2500);
+  };
+
+  // Dynamic brand counts
+  const brandCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    products.forEach((p) => {
+      counts[p.brand] = (counts[p.brand] || 0) + 1;
+    });
+    return counts;
+  }, [products]);
+
+  // Dynamic category counts
+  const categoryCounts = useMemo(() => {
+    const counts = { all: products.length, phones: 0, laptops: 0 };
+    products.forEach((p) => {
+      if (p.category === "phones" || p.category === "laptops") {
+        counts[p.category] = (counts[p.category] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [products]);
+
+  const activeFiltersCount = useMemo(() => {
+    let count = 0;
+    if (selectedCategory !== "all") count++;
+    if (minPrice !== null) count++;
+    if (maxPrice !== null) count++;
+    if (selectedBrands.size > 0) count += selectedBrands.size;
+    if (showInStockOnly) count++;
+    return count;
+  }, [selectedCategory, minPrice, maxPrice, selectedBrands, showInStockOnly]);
+
+  const toggleBrand = (brandName: string) => {
+    setSelectedBrands((prev) => {
+      const next = new Set(prev);
+      const isPresent = Array.from(next).some(b => b.toLowerCase() === brandName.toLowerCase());
+      if (isPresent) {
+        // Delete ignoring case
+        Array.from(next).forEach(b => {
+          if (b.toLowerCase() === brandName.toLowerCase()) {
+            next.delete(b);
+          }
+        });
+      } else {
+        next.add(brandName);
+      }
+      return next;
+    });
+  };
+
+  const handleClearAllFilters = () => {
+    setSelectedCategory("all");
+    setMinPrice(null);
+    setMaxPrice(null);
+    setSelectedBrands(new Set());
+    setShowInStockOnly(false);
+    setSortBy("featured");
+    setSearchQuery("");
+  };
+
+  const maxProductPrice = useMemo(() => {
+    if (products.length === 0) return 300000;
+    return Math.max(...products.map((p) => p.price ?? 0), 300000);
+  }, [products]);
+
+  const renderFilters = () => {
+    return (
+      <div className="flex flex-col gap-6 w-full">
+        {/* Active Filters Clear Block */}
+        {activeFiltersCount > 0 && (
+          <div className="flex flex-col gap-3 p-4 bg-zinc-100 dark:bg-zinc-900/50 rounded-lg border border-border-custom">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-secondary-text">Active Filters</span>
+              <button 
+                onClick={handleClearAllFilters}
+                className="text-[10px] font-mono uppercase tracking-widest text-accent hover:underline cursor-pointer"
+              >
+                Clear All
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {selectedCategory !== "all" && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/5 text-primary border border-primary/10 text-[10px] font-medium uppercase tracking-wider dark:bg-white/5 dark:text-white dark:border-white/10">
+                  {selectedCategory}
+                  <button onClick={() => setSelectedCategory("all")} className="hover:text-accent cursor-pointer"><X size={10} /></button>
+                </span>
+              )}
+              {minPrice !== null && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/5 text-primary border border-primary/10 text-[10px] font-medium uppercase tracking-wider dark:bg-white/5 dark:text-white dark:border-white/10">
+                  Min KSh {minPrice.toLocaleString()}
+                  <button onClick={() => setMinPrice(null)} className="hover:text-accent cursor-pointer"><X size={10} /></button>
+                </span>
+              )}
+              {maxPrice !== null && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/5 text-primary border border-primary/10 text-[10px] font-medium uppercase tracking-wider dark:bg-white/5 dark:text-white dark:border-white/10">
+                  Max KSh {maxPrice.toLocaleString()}
+                  <button onClick={() => setMaxPrice(null)} className="hover:text-accent cursor-pointer"><X size={10} /></button>
+                </span>
+              )}
+              {Array.from(selectedBrands).map((brand) => (
+                <span key={brand} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/5 text-primary border border-primary/10 text-[10px] font-medium uppercase tracking-wider dark:bg-white/5 dark:text-white dark:border-white/10">
+                  {brand}
+                  <button onClick={() => toggleBrand(brand)} className="hover:text-accent cursor-pointer"><X size={10} /></button>
+                </span>
+              ))}
+              {showInStockOnly && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/5 text-primary border border-primary/10 text-[10px] font-medium uppercase tracking-wider dark:bg-white/5 dark:text-white dark:border-white/10">
+                  In Stock
+                  <button onClick={() => setShowInStockOnly(false)} className="hover:text-accent cursor-pointer"><X size={10} /></button>
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 1. Category Filter Widget */}
+        <div className="bg-zinc-200/40 dark:bg-zinc-900/40 p-2.5 rounded-[1.5rem] border border-zinc-200/50 dark:border-zinc-800/50">
+          <div className="bg-white dark:bg-zinc-900 rounded-[calc(1.5rem-0.625rem)] border border-zinc-200/30 dark:border-zinc-800/30 p-5 flex flex-col gap-4">
+            <h3 className="text-xs font-mono uppercase tracking-[0.2em] text-secondary-text border-b border-border-custom pb-2">
+              Categories
+            </h3>
+            <div className="flex flex-col gap-2">
+              {(["all", "phones", "laptops"] as const).map((cat) => {
+                const count = categoryCounts[cat];
+                const displayName = cat === "all" ? "All Instruments" : cat.charAt(0).toUpperCase() + cat.slice(1);
+                const isActive = selectedCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`flex items-center justify-between text-left py-1 text-xs font-semibold transition-all duration-200 cursor-pointer ${
+                      isActive 
+                        ? "text-primary dark:text-white pl-1 border-l-2 border-accent" 
+                        : "text-secondary-text hover:text-primary dark:hover:text-white hover:pl-1"
+                    }`}
+                  >
+                    <span>{displayName}</span>
+                    <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                      isActive
+                        ? "bg-primary/5 border-primary/20 text-primary dark:bg-white/5 dark:border-white/20 dark:text-white"
+                        : "bg-zinc-100 border-zinc-200/50 text-secondary-text dark:bg-zinc-800 dark:border-zinc-700/50"
+                    }`}>
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* 2. Price Filter Widget */}
+        <div className="bg-zinc-200/40 dark:bg-zinc-900/40 p-2.5 rounded-[1.5rem] border border-zinc-200/50 dark:border-zinc-800/50">
+          <div className="bg-white dark:bg-zinc-900 rounded-[calc(1.5rem-0.625rem)] border border-zinc-200/30 dark:border-zinc-800/30 p-5 flex flex-col gap-4">
+            <h3 className="text-xs font-mono uppercase tracking-[0.2em] text-secondary-text border-b border-border-custom pb-2">
+              Filter by Price
+            </h3>
+            
+            {/* Slider track */}
+            <div className="flex flex-col gap-2">
+              <input
+                type="range"
+                min={0}
+                max={maxProductPrice}
+                step={5000}
+                value={maxPrice ?? maxProductPrice}
+                onChange={(e) => setMaxPrice(Number(e.target.value))}
+                className="w-full h-1 bg-zinc-200 dark:bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-accent focus:outline-none"
+              />
+              <div className="flex justify-between text-[10px] text-secondary-text font-mono">
+                <span>Min: KSh 0</span>
+                <span>Max: KSh {maxProductPrice.toLocaleString()}</span>
+              </div>
+            </div>
+
+            {/* Inputs Box */}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1">
+                <label className="text-[9px] font-mono uppercase tracking-wider text-secondary-text">Min Price</label>
+                <div className="relative">
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] text-secondary-text font-mono">KSh</span>
+                  <input
+                    type="number"
+                    placeholder="Min"
+                    value={minPrice ?? ""}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMinPrice(val === "" ? null : Number(val));
+                    }}
+                    className="w-full text-xs bg-zinc-50 dark:bg-zinc-950 border border-border-custom focus:border-primary rounded-sm py-2 pl-9 pr-2 outline-none text-foreground"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-[9px] font-mono uppercase tracking-wider text-secondary-text">Max Price</label>
+                <div className="relative">
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] text-secondary-text font-mono">KSh</span>
+                  <input
+                    type="number"
+                    placeholder="Max"
+                    value={maxPrice ?? ""}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMaxPrice(val === "" ? null : Number(val));
+                    }}
+                    className="w-full text-xs bg-zinc-50 dark:bg-zinc-950 border border-border-custom focus:border-primary rounded-sm py-2 pl-9 pr-2 outline-none text-foreground"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Ranges */}
+            <div className="flex flex-wrap gap-1.5 pt-2 border-t border-border-custom/50">
+              {[
+                { label: "< 130K", min: null, max: 130000 },
+                { label: "130K - 170K", min: 130000, max: 170000 },
+                { label: "> 170K", min: 170000, max: null }
+              ].map((range) => {
+                const isActive = minPrice === range.min && maxPrice === range.max;
+                return (
+                  <button
+                    key={range.label}
+                    onClick={() => {
+                      setMinPrice(range.min);
+                      setMaxPrice(range.max);
+                    }}
+                    className={`text-[9px] font-semibold uppercase tracking-wider px-2 py-1 border transition-all rounded-sm cursor-pointer ${
+                      isActive
+                        ? "bg-primary border-primary text-white dark:bg-white dark:border-white dark:text-zinc-950"
+                        : "border-border-custom bg-zinc-50 dark:bg-zinc-900/50 text-secondary-text hover:text-primary dark:hover:text-white"
+                    }`}
+                  >
+                    {range.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* 3. Brands Filter Widget */}
+        <div className="bg-zinc-200/40 dark:bg-zinc-900/40 p-2.5 rounded-[1.5rem] border border-zinc-200/50 dark:border-zinc-800/50">
+          <div className="bg-white dark:bg-zinc-900 rounded-[calc(1.5rem-0.625rem)] border border-zinc-200/30 dark:border-zinc-800/30 p-5 flex flex-col gap-4">
+            <h3 className="text-xs font-mono uppercase tracking-[0.2em] text-secondary-text border-b border-border-custom pb-2">
+              Filter by Brand
+            </h3>
+            <div className="flex flex-col gap-2.5">
+              {["Apple", "Samsung", "Google", "HP", "Dell"].map((brand) => {
+                const isChecked = Array.from(selectedBrands).some(b => b.toLowerCase() === brand.toLowerCase());
+                const count = brandCounts[brand] || 0;
+                return (
+                  <button
+                    key={brand}
+                    onClick={() => toggleBrand(brand)}
+                    className="flex items-center justify-between text-left py-0.5 text-xs text-secondary-text hover:text-primary dark:hover:text-white group cursor-pointer transition-all"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className={`w-3.5 h-3.5 rounded-xs border flex items-center justify-center transition-all ${
+                        isChecked 
+                          ? "bg-primary border-primary text-white dark:bg-white dark:border-white dark:text-zinc-950" 
+                          : "border-border-custom group-hover:border-primary dark:group-hover:border-white bg-zinc-50 dark:bg-zinc-900"
+                      }`}>
+                        {isChecked && <Check size={10} strokeWidth={4} />}
+                      </span>
+                      <span className={isChecked ? "font-bold text-primary dark:text-white" : ""}>{brand}</span>
+                    </div>
+                    <span className="text-[10px] font-mono opacity-60">({count})</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* 4. Availability Widget */}
+        <div className="bg-zinc-200/40 dark:bg-zinc-900/40 p-2.5 rounded-[1.5rem] border border-zinc-200/50 dark:border-zinc-800/50">
+          <div className="bg-white dark:bg-zinc-900 rounded-[calc(1.5rem-0.625rem)] border border-zinc-200/30 dark:border-zinc-800/30 p-5 flex flex-col gap-4">
+            <h3 className="text-xs font-mono uppercase tracking-[0.2em] text-secondary-text border-b border-border-custom pb-2">
+              Availability
+            </h3>
+            <button
+              onClick={() => setShowInStockOnly(!showInStockOnly)}
+              className="flex items-center justify-between text-left py-0.5 text-xs text-secondary-text hover:text-primary dark:hover:text-white group cursor-pointer transition-all"
+            >
+              <div className="flex items-center gap-2">
+                <span className={`w-3.5 h-3.5 rounded-xs border flex items-center justify-center transition-all ${
+                  showInStockOnly 
+                    ? "bg-primary border-primary text-white dark:bg-white dark:border-white dark:text-zinc-950" 
+                    : "border-border-custom group-hover:border-primary dark:group-hover:border-white bg-zinc-50 dark:bg-zinc-900"
+                }`}>
+                  {showInStockOnly && <Check size={10} strokeWidth={4} />}
+                </span>
+                <span className={showInStockOnly ? "font-bold text-primary dark:text-white" : ""}>In Stock Only</span>
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -340,6 +754,26 @@ export default function Home() {
             )}
           </button>
 
+          {/* Wishlist Trigger */}
+          <button
+            onClick={() => setIsWishlistOpen(true)}
+            className="relative flex-shrink-0 w-9 h-9 rounded-md border border-border-custom flex items-center justify-center text-secondary-text hover:text-primary hover:border-primary transition-all duration-200 bg-background dark:bg-zinc-900/50 cursor-pointer"
+            aria-label="Open wishlist"
+          >
+            <Heart size={18} />
+            {wishlist.length > 0 && (
+              <motion.span
+                key={wishlist.length}
+                initial={{ scale: 0.6, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ type: "spring", stiffness: 500, damping: 15 }}
+                className="absolute -top-1.5 -right-1.5 bg-primary text-white dark:bg-white dark:text-zinc-950 font-mono text-[9px] font-bold h-4 w-4 rounded-full flex items-center justify-center border border-background dark:border-zinc-900"
+              >
+                {wishlist.length}
+              </motion.span>
+            )}
+          </button>
+
           <button
             onClick={toggleTheme}
             className="flex-shrink-0 w-9 h-9 rounded-md border border-border-custom flex items-center justify-center text-secondary-text hover:text-primary hover:border-primary transition-all duration-200 bg-background dark:bg-zinc-900/50 cursor-pointer"
@@ -361,52 +795,15 @@ export default function Home() {
         </div>
       </header>
 
+      <HeroBanner
+        selectedCategory={selectedCategory}
+        setSelectedCategory={setSelectedCategory}
+        searchQuery={searchQuery}
+        setSearchQuery={setSearchQuery}
+      />
+
       {/* Main Content Area */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-6 md:px-12 py-10 md:py-16 flex flex-col gap-16">
-        {/* 2. Hero Section - max 4 text elements total. Capped top padding */}
-        <section className="pt-4 pb-8 flex flex-col md:flex-row items-center justify-between gap-10 border-b border-border-custom">
-          <div className="flex flex-col gap-5 max-w-xl">
-            <div className="inline-flex items-center gap-2">
-              <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
-              <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-secondary-text">
-                Nairobi Studio
-              </span>
-            </div>
-            <h1 className="text-4xl md:text-5xl lg:text-6xl font-bold tracking-tight text-primary leading-[1.05]">
-              Curated Mobile & Computing Tools.
-            </h1>
-            <p className="text-base md:text-lg text-secondary-text leading-relaxed max-w-[45ch]">
-              Selected instruments sourced for performance, aesthetics, and durability. Covered by a 1-year warranty. Delivered free in Nairobi.
-            </p>
-            <div className="flex items-center gap-4 pt-2">
-              <a
-                href="#catalog"
-                className="inline-flex items-center justify-center h-11 px-6 bg-primary hover:bg-primary-hover text-white dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 text-sm font-medium transition-all duration-200 active:scale-98 rounded-sm gap-2"
-              >
-                Explore Catalog
-                <ArrowRight size={16} />
-              </a>
-            </div>
-          </div>
-          {/* Hero Visual Asset */}
-          <div className="w-full md:w-1/2 aspect-video md:aspect-[4/3] bg-zinc-200/40 dark:bg-zinc-900/40 p-2.5 rounded-[2.5rem] border border-zinc-200/50 dark:border-zinc-800/50 shadow-lg flex items-center justify-center">
-            <div className="relative w-full h-full bg-white dark:bg-zinc-900 rounded-[calc(2.5rem-0.625rem)] overflow-hidden flex items-center justify-center p-8 border border-zinc-200/30 dark:border-zinc-800/30 group">
-              <Image
-                src="/products/macbook_pro.png"
-                alt="MacBook Pro Hero Instrument"
-                fill
-                sizes="(max-width: 768px) 100vw, 50vw"
-                className="object-contain p-8 transform rotate-1 group-hover:rotate-0 group-hover:scale-105 transition-transform duration-700 ease-[cubic-bezier(0.32,0.72,0,1)]"
-                priority
-              />
-              <div className="absolute bottom-4 left-4 bg-background/80 backdrop-blur-md border border-border-custom px-4 py-1.5 rounded-full shadow-sm">
-                <span className="text-[10px] font-mono tracking-widest text-primary dark:text-zinc-200 uppercase font-semibold">
-                  Featured: MacBook Pro M3
-                </span>
-              </div>
-            </div>
-          </div>
-        </section>
 
         {/* 3. Logo/Trust Wall - Authorized Brands */}
         <section className="py-2 border-b border-border-custom">
@@ -436,150 +833,225 @@ export default function Home() {
 
         {/* 4. Product Catalog Grid - Bento Layout */}
         <section id="catalog" className="flex flex-col gap-8 scroll-mt-24">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border-custom pb-4">
             <div>
               <h2 className="text-2xl font-bold tracking-tight text-primary">Catalog</h2>
               <p className="text-sm text-secondary-text">Showing {filteredProducts.length} items</p>
             </div>
-            <div className="flex items-center gap-2 overflow-x-auto pb-2 md:pb-0 no-scrollbar">
-              {(["all", "phones", "laptops"] as const).map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`text-xs uppercase tracking-widest px-4 py-2 rounded-sm border transition-all duration-200 whitespace-nowrap ${
-                    selectedCategory === cat
-                      ? "bg-primary border-primary text-white dark:bg-white dark:border-white dark:text-zinc-950"
-                      : "bg-background border-border-custom text-secondary-text hover:text-primary hover:border-primary dark:hover:text-white dark:hover:border-white"
-                  }`}
+            
+            <div className="flex items-center justify-between md:justify-end gap-3 w-full md:w-auto">
+              {/* Mobile Filter Button */}
+              <button
+                onClick={() => setIsFilterDrawerOpen(true)}
+                className="md:hidden flex items-center gap-2 px-4 py-2 border border-border-custom bg-zinc-100 dark:bg-zinc-900/50 hover:border-primary dark:hover:border-white rounded-sm text-xs font-semibold uppercase tracking-widest text-secondary-text hover:text-primary transition-all duration-200 cursor-pointer"
+              >
+                <Funnel size={14} />
+                Filters
+                {activeFiltersCount > 0 && (
+                  <span className="bg-primary text-white dark:bg-white dark:text-zinc-950 text-[10px] w-4.5 h-4.5 rounded-full flex items-center justify-center font-bold">
+                    {activeFiltersCount}
+                  </span>
+                )}
+              </button>
+
+              {/* Sorting */}
+              <div className="flex items-center gap-2 ml-auto md:ml-0">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-secondary-text hidden sm:inline">Sort by:</span>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  className="bg-zinc-100 dark:bg-zinc-900/50 border border-border-custom rounded-sm text-xs font-semibold uppercase tracking-widest px-3 py-2 text-primary dark:text-zinc-200 outline-none focus:border-primary transition-all duration-200 cursor-pointer"
                 >
-                  {cat === "all" ? "All" : cat}
-                </button>
-              ))}
+                  <option value="featured">Featured</option>
+                  <option value="price-asc">Price: Low to High</option>
+                  <option value="price-desc">Price: High to Low</option>
+                  <option value="name-asc">Name: A-Z</option>
+                </select>
+              </div>
             </div>
           </div>
 
-          {loadingProducts ? (
-            <div className="grid grid-cols-1 md:grid-cols-6 gap-6">
-              {[1, 2, 3, 4, 5, 6].map((i) => {
-                const gridSpan = (i === 1 || i === 2) ? "md:col-span-3" : "md:col-span-2";
-                return (
-                  <div 
-                    key={i} 
-                    className={`${gridSpan} bg-zinc-200/40 dark:bg-zinc-900/40 p-2.5 rounded-[2rem] border border-zinc-200/50 dark:border-zinc-800/50 flex flex-col justify-between h-[380px] animate-pulse`}
-                  >
-                    <div className="bg-white dark:bg-zinc-900 rounded-[calc(2rem-0.625rem)] overflow-hidden flex flex-col justify-between h-full border border-zinc-200/30 dark:border-zinc-800/30 p-6">
-                      <div className="w-full h-40 bg-zinc-100 dark:bg-zinc-800 rounded-lg" />
-                      <div className="flex flex-col gap-2 mt-4">
-                        <div className="w-1/4 h-3 bg-zinc-100 dark:bg-zinc-800 rounded" />
-                        <div className="w-3/4 h-5 bg-zinc-100 dark:bg-zinc-800 rounded" />
-                        <div className="w-full h-3 bg-zinc-100 dark:bg-zinc-800 rounded mt-2" />
-                      </div>
-                      <div className="flex justify-between items-center mt-6 pt-4 border-t border-zinc-100 dark:border-zinc-900">
-                        <div className="w-1/3 h-5 bg-zinc-100 dark:bg-zinc-800 rounded" />
-                        <div className="w-1/4 h-5 bg-zinc-100 dark:bg-zinc-800 rounded" />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : filteredProducts.length === 0 ? (
-            <div className="w-full py-20 border border-dashed border-border-custom flex flex-col items-center justify-center text-center p-6">
-              <Info size={32} className="text-secondary-text mb-4" />
-              <h3 className="text-base font-semibold text-primary">No instruments found</h3>
-              <p className="text-sm text-secondary-text max-w-xs mt-1">
-                We couldn&apos;t find any items matching your query. Try resetting filters or search terms.
-              </p>
-              <button
-                onClick={() => {
-                  setSelectedCategory("all");
-                  setSearchQuery("");
-                }}
-                className="mt-6 text-xs uppercase tracking-widest text-primary underline hover:text-primary-hover font-semibold"
-              >
-                Reset Search
-              </button>
-            </div>
-          ) : (
-            /* Bento Grid - 2 Wide Cards and 4 Regular cards for 6 items */
-            <div className="grid grid-cols-1 md:grid-cols-6 gap-6">
-              {filteredProducts.map((product, index) => {
-                // Determine layout spans for bento rhythm
-                // If we are showing all products, indices 0 and 1 are large featured bento cells (span 3), others span 2.
-                // This builds a beautiful asymmetric 3-3, 2-2-2 row combination.
-                const isFeatured = filteredProducts.length >= 4 && (index === 0 || index === 1);
-                const gridSpan = isFeatured ? "md:col-span-3" : "md:col-span-2";
+          <div className="flex flex-col md:flex-row gap-8 items-start">
+            {/* Desktop Sticky Sidebar */}
+            <aside className="w-72 hidden md:flex flex-col gap-6 sticky top-24 self-start max-h-[calc(100vh-140px)] overflow-y-auto no-scrollbar pr-2 py-1 flex-shrink-0">
+              {renderFilters()}
+            </aside>
 
-                return (
-                  <motion.div
-                    key={product.id}
-                    layoutId={`card-${product.id}`}
-                    onClick={() => selectProduct(product)}
-                    className={`${gridSpan} group cursor-pointer bg-zinc-200/40 dark:bg-zinc-900/40 p-2.5 rounded-[2rem] border border-zinc-200/50 dark:border-zinc-800/50 transition-all duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] hover:shadow-xl hover:shadow-zinc-200/20 dark:hover:shadow-black/40 flex flex-col justify-between`}
-                    initial={{ opacity: 0, y: 16 }}
-                    whileInView={{ opacity: 1, y: 0 }}
-                    viewport={{ once: true }}
-                    transition={{ duration: 0.4, delay: index * 0.05 }}
-                  >
-                    <div className="bg-white dark:bg-zinc-900 rounded-[calc(2rem-0.625rem)] overflow-hidden flex flex-col justify-between h-full border border-zinc-200/30 dark:border-zinc-800/30">
-                      <div className={`relative w-full ${isFeatured ? "h-60" : "h-48"} bg-zinc-50/50 dark:bg-zinc-900/40 overflow-hidden flex items-center justify-center`}>
-                        <Image
-                          src={product.image || "/placeholder.png"}
-                          alt={product.name}
-                          fill
-                          sizes="(max-width: 768px) 100vw, 33vw"
-                          className={
-                            isTransparentPNG(product.image)
-                              ? "object-contain p-8 transform group-hover:scale-[1.06] transition-transform duration-700 ease-[cubic-bezier(0.32,0.72,0,1)]"
-                              : "object-cover w-full h-full transform group-hover:scale-105 transition-transform duration-700 ease-[cubic-bezier(0.32,0.72,0,1)]"
-                          }
-                        />
+            {/* Catalog Grid / Loading / Empty state Column */}
+            <div className="flex-1 w-full">
+              {loadingProducts ? (
+                <div className="grid grid-cols-1 md:grid-cols-6 gap-6">
+                  {[1, 2, 3, 4, 5, 6].map((i) => {
+                    const gridSpan = (i === 1 || i === 2) ? "md:col-span-3" : "md:col-span-2";
+                    return (
+                      <div 
+                        key={i} 
+                        className={`${gridSpan} bg-zinc-200/40 dark:bg-zinc-900/40 p-2.5 rounded-[2rem] border border-zinc-200/50 dark:border-zinc-800/50 flex flex-col justify-between h-[380px] animate-pulse`}
+                      >
+                        <div className="bg-white dark:bg-zinc-900 rounded-[calc(2rem-0.625rem)] overflow-hidden flex flex-col justify-between h-full border border-zinc-200/30 dark:border-zinc-800/30 p-6">
+                          <div className="w-full h-40 bg-zinc-100 dark:bg-zinc-800 rounded-lg" />
+                          <div className="flex flex-col gap-2 mt-4">
+                            <div className="w-1/4 h-3 bg-zinc-100 dark:bg-zinc-800 rounded" />
+                            <div className="w-3/4 h-5 bg-zinc-100 dark:bg-zinc-800 rounded" />
+                            <div className="w-full h-3 bg-zinc-100 dark:bg-zinc-800 rounded mt-2" />
+                          </div>
+                          <div className="flex justify-between items-center mt-6 pt-4 border-t border-zinc-100 dark:border-zinc-900">
+                            <div className="w-1/3 h-5 bg-zinc-100 dark:bg-zinc-800 rounded" />
+                            <div className="w-1/4 h-5 bg-zinc-100 dark:bg-zinc-800 rounded" />
+                          </div>
+                        </div>
                       </div>
+                    );
+                  })}
+                </div>
+              ) : filteredProducts.length === 0 ? (
+                <div className="w-full py-20 border border-dashed border-border-custom flex flex-col items-center justify-center text-center p-6 rounded-sm bg-zinc-50/20 dark:bg-zinc-900/10">
+                  <Info size={32} className="text-secondary-text mb-4" />
+                  <h3 className="text-base font-semibold text-primary">No instruments found</h3>
+                  <p className="text-sm text-secondary-text max-w-xs mt-1">
+                    We couldn&apos;t find any items matching your query. Try resetting filters or search terms.
+                  </p>
+                  <button
+                    onClick={handleClearAllFilters}
+                    className="mt-6 text-xs uppercase tracking-widest text-primary underline hover:text-primary-hover font-semibold cursor-pointer"
+                  >
+                    Reset Filters
+                  </button>
+                </div>
+              ) : (
+                /* Bento Grid - 2 Wide Cards and 4 Regular cards for 6 items - Border Divided Grid */
+                <div className="grid grid-cols-1 md:grid-cols-6 gap-[1px] bg-border-custom dark:bg-zinc-800/80 border border-border-custom dark:border-zinc-800 rounded-xl overflow-hidden shadow-xs">
+                  {filteredProducts.map((product, index) => {
+                    const isFeatured = filteredProducts.length >= 4 && (index === 0 || index === 1);
+                    const gridSpan = isFeatured ? "md:col-span-3" : "md:col-span-2";
 
-                      <div className="p-6 md:p-7 flex flex-col flex-1 justify-between">
-                        <div className="flex flex-col gap-3">
-                          <div className="flex justify-between items-start gap-4">
-                            <div>
-                              <span className="text-[10px] font-mono uppercase tracking-[0.15em] text-secondary-text block mb-1">
-                                {product.brand}
-                              </span>
+                    return (
+                      <motion.div
+                        key={product.id}
+                        layoutId={`card-${product.id}`}
+                        onClick={() => selectProduct(product)}
+                        className={`${gridSpan} group cursor-pointer bg-white dark:bg-zinc-900 p-6 md:p-8 flex flex-col justify-between transition-all duration-350 hover:bg-zinc-50/50 dark:hover:bg-zinc-950/20`}
+                        initial={{ opacity: 0, y: 16 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true }}
+                        transition={{ duration: 0.4, delay: index * 0.05 }}
+                      >
+                        <div className="flex flex-col h-full justify-between">
+                          {/* Image Wrapper */}
+                          <div className={`relative w-full ${isFeatured ? "h-64" : "h-48"} bg-zinc-50/30 dark:bg-zinc-950/10 overflow-hidden flex items-center justify-center rounded-lg mb-6 border border-zinc-100/50 dark:border-zinc-805/30`}>
+                            <Image
+                              src={product.image || "/placeholder.png"}
+                              alt={product.name}
+                              fill
+                              sizes="(max-width: 768px) 100vw, 33vw"
+                              className={
+                                isTransparentPNG(product.image)
+                                  ? "object-contain p-8 transform group-hover:scale-[1.06] transition-transform duration-700 ease-[cubic-bezier(0.32,0.72,0,1)]"
+                                  : "object-cover w-full h-full transform group-hover:scale-105 transition-transform duration-700 ease-[cubic-bezier(0.32,0.72,0,1)]"
+                              }
+                            />
+                            
+                            {/* Badges Overlay */}
+                            <div className="absolute top-2 left-2 z-10 flex flex-col gap-1">
+                              {product.stock === 0 ? (
+                                <span className="text-[9px] font-mono font-bold uppercase tracking-wider bg-red-500 text-white px-2 py-0.5 rounded-sm shadow-xs">
+                                  Sold Out
+                                </span>
+                              ) : product.stock <= 3 ? (
+                                <span className="text-[9px] font-mono font-bold uppercase tracking-wider bg-amber-500 text-white px-2 py-0.5 rounded-sm shadow-xs">
+                                  Low Stock ({product.stock})
+                                </span>
+                              ) : product.id === "iphone-15-pro" || product.id === "galaxy-s24-ultra" ? (
+                                <span className="text-[9px] font-mono font-bold uppercase tracking-wider bg-primary text-white dark:bg-white dark:text-zinc-950 px-2 py-0.5 rounded-sm shadow-xs">
+                                  New
+                                </span>
+                              ) : null}
+                            </div>
+
+                            {/* Wishlist Button Overlay */}
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleWishlist(product.id);
+                              }}
+                              className="absolute top-2 right-2 z-10 w-8 h-8 rounded-full bg-white/90 dark:bg-zinc-900/90 shadow-sm flex items-center justify-center text-secondary-text hover:text-red-500 hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer border border-zinc-150/40 dark:border-zinc-800/40"
+                              aria-label={wishlist.includes(product.id) ? "Remove from wishlist" : "Add to wishlist"}
+                            >
+                              <Heart 
+                                size={15} 
+                                weight={wishlist.includes(product.id) ? "fill" : "regular"} 
+                                className={wishlist.includes(product.id) ? "text-red-500" : "text-secondary-text"} 
+                              />
+                            </button>
+                          </div>
+
+                          {/* Content Section */}
+                          <div className="flex flex-col flex-1 justify-between">
+                            <div className="flex flex-col gap-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-mono uppercase tracking-[0.15em] text-secondary-text block">
+                                  {product.brand}
+                                </span>
+                                <span className="text-[9px] font-mono uppercase tracking-widest bg-zinc-100 dark:bg-zinc-900 text-secondary-text px-2 py-0.5 rounded-full border border-zinc-200/50 dark:border-zinc-800/50">
+                                  {product.category}
+                                </span>
+                              </div>
                               <h3 className="text-lg font-bold text-primary dark:text-zinc-100 group-hover:text-primary-hover dark:group-hover:text-white transition-colors leading-tight">
                                 {product.name}
                               </h3>
+                              <p className="text-xs text-secondary-text line-clamp-2 leading-relaxed mt-1">
+                                {product.description}
+                              </p>
                             </div>
-                            <span className="text-[10px] font-mono uppercase tracking-widest bg-zinc-100 dark:bg-zinc-900 text-secondary-text px-2 py-0.5 rounded-full font-medium border border-zinc-200/50 dark:border-zinc-800/50">
-                              {product.category}
-                            </span>
-                          </div>
-                          <p className="text-xs text-secondary-text line-clamp-2 leading-relaxed">
-                            {product.description}
-                          </p>
-                        </div>
 
-                        <div className="mt-6 pt-4 border-t border-zinc-100 dark:border-zinc-900 flex items-center justify-between">
-                          <div className="flex flex-col">
-                            <span className="text-[9px] font-mono text-secondary-text uppercase tracking-widest">
-                              PRICE
-                            </span>
-                            <span className="text-base font-mono font-bold text-primary dark:text-zinc-200">
-                              KSh {(product.price ?? 0).toLocaleString()}
-                            </span>
+                             {/* Footer Actions Row */}
+                            <div className="flex items-center justify-between gap-3 mt-auto pt-4 border-t border-zinc-100 dark:border-zinc-800/80 font-sans">
+                              <div className="flex flex-col">
+                                <span className="text-[9px] font-mono text-secondary-text uppercase tracking-widest leading-none mb-1">
+                                  PRICE
+                                </span>
+                                <span className="text-base font-mono font-bold text-primary dark:text-zinc-200 whitespace-nowrap">
+                                  KSh {(product.price ?? 0).toLocaleString()}
+                                </span>
+                              </div>
+                              
+                              <div className="flex items-center gap-3">
+                                {/* Quick Add to Cart Button */}
+                                {product.stock > 0 && (
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const defaultColor = product.colors && product.colors.length > 0 ? product.colors[0].name : undefined;
+                                      addToCart(product, defaultColor);
+                                    }}
+                                    className={`bg-primary hover:bg-primary-hover text-white dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 rounded-full text-[10px] font-bold uppercase tracking-wider transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-90 cursor-pointer flex items-center justify-center shadow-xs hover:shadow-md shrink-0 select-none group/btn ${
+                                      isFeatured ? 'px-4 py-2 gap-1.5' : 'w-9 h-9'
+                                    }`}
+                                    aria-label={isFeatured ? "Add item to cart" : "Add to cart"}
+                                  >
+                                    {isFeatured ? (
+                                      <>
+                                        <span>Add to Cart</span>
+                                        <span className="w-4 h-4 rounded-full bg-white/10 dark:bg-black/10 flex items-center justify-center shrink-0">
+                                          <Plus size={10} weight="bold" className="transition-transform duration-300 group-hover/btn:rotate-90" />
+                                        </span>
+                                      </>
+                                    ) : (
+                                      <Plus size={14} weight="bold" className="transition-transform duration-300 group-hover/btn:rotate-90" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                          
-                          <span className="text-xs font-semibold uppercase tracking-widest text-secondary-text group-hover:text-primary dark:group-hover:text-zinc-100 transition-colors flex items-center gap-1.5">
-                            View Specs
-                            <span className="w-6 h-6 rounded-full bg-zinc-100 dark:bg-zinc-900 flex items-center justify-center group-hover:bg-primary group-hover:text-white dark:group-hover:bg-zinc-100 dark:group-hover:text-zinc-950 transition-all duration-300">
-                              <ArrowRight size={12} className="transform group-hover:translate-x-[1px] transition-transform" />
-                            </span>
-                          </span>
                         </div>
-                      </div>
-                    </div>
-                  </motion.div>
-                );
-              })}
+                      </motion.div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </section>
 
         {/* 5. Minimalist Features Section - Studio details */}
@@ -1201,6 +1673,141 @@ export default function Home() {
         )}
       </AnimatePresence>
 
+      {/* Wishlist Drawer Slide-over Panel */}
+      <AnimatePresence>
+        {isWishlistOpen && (
+          <>
+            {/* Backdrop Overlay */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 0.4 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsWishlistOpen(false)}
+              className="fixed inset-0 z-50 bg-black backdrop-blur-xs"
+            />
+
+            {/* Slide-over Drawer */}
+            <motion.div
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ type: "spring", damping: 25, stiffness: 220 }}
+              className="fixed right-0 top-0 bottom-0 z-50 w-full max-w-xl bg-background border-l border-border-custom shadow-2xl flex flex-col overflow-hidden"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between p-6 border-b border-border-custom">
+                <div>
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-secondary-text">
+                    Your Saved Items
+                  </span>
+                  <h2 className="text-xl font-bold text-primary mt-1">
+                    Wishlist ({wishlist.length})
+                  </h2>
+                </div>
+                <button
+                  onClick={() => setIsWishlistOpen(false)}
+                  className="w-8 h-8 rounded-full border border-border-custom flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors cursor-pointer"
+                  aria-label="Close wishlist"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Scrollable Wishlist Content */}
+              {wishlist.length === 0 ? (
+                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
+                  <Heart size={48} className="text-secondary-text mb-4 opacity-40 animate-pulse text-red-500" />
+                  <h3 className="text-base font-semibold text-primary">Your wishlist is empty</h3>
+                  <p className="text-xs text-secondary-text max-w-xs mt-1 leading-relaxed">
+                    Explore our curated catalog of computing and mobile tools to add items to your wishlist.
+                  </p>
+                  <button
+                    onClick={() => setIsWishlistOpen(false)}
+                    className="mt-6 text-xs uppercase tracking-widest bg-primary hover:bg-primary-hover text-white dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 px-6 py-2.5 rounded-sm font-semibold transition-all cursor-pointer font-sans"
+                  >
+                    Browse Catalog
+                  </button>
+                </div>
+              ) : (
+                <div className="flex-1 overflow-y-auto p-6 md:p-8 flex flex-col gap-6">
+                  {wishlist.map((productId) => {
+                    const product = products.find((p) => p.id === productId);
+                    if (!product) return null;
+
+                    return (
+                      <div
+                        key={product.id}
+                        className="flex gap-4 items-center pb-6 border-b border-border-custom last:border-b-0 font-sans"
+                      >
+                        {/* Product Image */}
+                        <div className="relative w-20 h-20 bg-zinc-50/50 dark:bg-zinc-900/40 border border-border-custom rounded-lg overflow-hidden flex items-center justify-center flex-shrink-0">
+                          <Image
+                            src={product.image || "/placeholder.png"}
+                            alt={product.name}
+                            fill
+                            sizes="80px"
+                            className={
+                              isTransparentPNG(product.image)
+                                ? "object-contain p-2"
+                                : "object-cover w-full h-full"
+                            }
+                          />
+                        </div>
+
+                        {/* Details & Actions */}
+                        <div className="flex-1 flex flex-col justify-between">
+                          <div className="flex justify-between items-start gap-2">
+                            <div>
+                              <span className="text-[9px] font-mono uppercase tracking-wider text-secondary-text">
+                                {product.brand}
+                              </span>
+                              <h4 className="text-sm font-bold text-primary dark:text-zinc-100 leading-tight">
+                                {product.name}
+                              </h4>
+                              <span className="text-xs font-mono font-bold text-primary dark:text-zinc-200 mt-1 block">
+                                KSh {product.price.toLocaleString()}
+                              </span>
+                            </div>
+                            <button
+                              onClick={() => toggleWishlist(product.id)}
+                              className="text-secondary-text hover:text-red-500 transition-colors p-1 cursor-pointer"
+                              aria-label="Remove item"
+                            >
+                              <Trash size={16} />
+                            </button>
+                          </div>
+
+                          <div className="flex gap-2 mt-3">
+                            <button
+                              onClick={() => {
+                                const defaultColor = product.colors && product.colors.length > 0 ? product.colors[0].name : undefined;
+                                addToCart(product, defaultColor);
+                              }}
+                              className="flex-1 text-[10px] uppercase tracking-widest bg-primary hover:bg-primary-hover text-white dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 py-1.5 rounded-sm font-semibold transition-all cursor-pointer font-sans text-center"
+                            >
+                              Add to Bag
+                            </button>
+                            <button
+                              onClick={() => {
+                                selectProduct(product);
+                                setIsWishlistOpen(false);
+                              }}
+                              className="flex-1 text-[10px] uppercase tracking-widest border border-border-custom hover:bg-zinc-100 dark:hover:bg-zinc-900 text-primary dark:text-zinc-200 py-1.5 rounded-sm font-semibold transition-all cursor-pointer font-sans text-center"
+                            >
+                              View Specs
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
       {/* Success/Toast Notification */}
       <AnimatePresence>
         {toastMessage && (
@@ -1221,6 +1828,75 @@ export default function Home() {
               View Cart
             </button>
           </motion.div>
+        )}
+      </AnimatePresence>
+      {/* Mobile Filter Drawer Slide-over Panel */}
+      <AnimatePresence>
+        {isFilterDrawerOpen && (
+          <>
+            {/* Backdrop Overlay */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 0.4 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsFilterDrawerOpen(false)}
+              className="fixed inset-0 z-50 bg-black backdrop-blur-xs"
+            />
+
+            {/* Slide-over Drawer */}
+            <motion.div
+              initial={{ x: "-100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "-100%" }}
+              transition={{ type: "spring", damping: 25, stiffness: 220 }}
+              className="fixed left-0 top-0 bottom-0 z-50 w-full max-w-sm bg-background border-r border-border-custom shadow-2xl flex flex-col overflow-hidden"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between p-6 border-b border-border-custom">
+                <div>
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-secondary-text">
+                    Filter Instruments
+                  </span>
+                  <h2 className="text-xl font-bold text-primary mt-1">
+                    Catalog Filters
+                  </h2>
+                </div>
+                <button
+                  onClick={() => setIsFilterDrawerOpen(false)}
+                  className="w-8 h-8 rounded-full border border-border-custom flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-zinc-900 transition-colors cursor-pointer"
+                  aria-label="Close filters"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Scrollable Filters */}
+              <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-6 no-scrollbar">
+                {renderFilters()}
+              </div>
+
+              {/* Footer */}
+              <div className="border-t border-border-custom p-6 bg-zinc-50/50 dark:bg-zinc-900/10 flex flex-col gap-3">
+                <button
+                  onClick={() => setIsFilterDrawerOpen(false)}
+                  className="w-full bg-primary hover:bg-primary-hover text-white dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 text-xs font-semibold uppercase tracking-widest py-3 px-4 rounded-sm transition-all duration-200 active:scale-98 cursor-pointer flex items-center justify-center font-sans"
+                >
+                  Show Results ({filteredProducts.length})
+                </button>
+                {activeFiltersCount > 0 && (
+                  <button
+                    onClick={() => {
+                      handleClearAllFilters();
+                      setIsFilterDrawerOpen(false);
+                    }}
+                    className="w-full border border-border-custom text-secondary-text hover:text-primary dark:hover:text-white text-xs font-semibold uppercase tracking-widest py-3 px-4 rounded-sm transition-all duration-200 cursor-pointer flex items-center justify-center font-sans bg-transparent"
+                  >
+                    Clear All Filters
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          </>
         )}
       </AnimatePresence>
 

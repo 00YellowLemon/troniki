@@ -31,6 +31,7 @@ import { Product } from "./products";
 import { getProductsFromFirestore } from "./firestoreService";
 import AiAssistant from "./components/AiAssistant";
 import HeroBanner from "./components/HeroBanner";
+import HeroDealsSection from "./components/HeroDealsSection";
 
 const isTransparentPNG = (url: any) => {
   if (!url || typeof url !== "string") return false;
@@ -800,6 +801,14 @@ export default function Home() {
         setSelectedCategory={setSelectedCategory}
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
+      />
+
+      {/* Recent / Hot Deals Hero Section */}
+      <HeroDealsSection
+        products={products}
+        loadingProducts={loadingProducts}
+        onProductClick={selectProduct}
+        onAddToCart={(product) => addToCart(product)}
       />
 
       {/* Main Content Area */}
